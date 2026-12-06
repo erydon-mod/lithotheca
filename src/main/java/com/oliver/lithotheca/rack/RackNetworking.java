@@ -1,5 +1,6 @@
 package com.oliver.lithotheca.rack;
 
+import com.oliver.lithotheca.catalogue.CatalogueItems;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.BiFunction;
@@ -161,7 +162,8 @@ public final class RackNetworking {
 
         Item item = Registries.ITEM.get(itemId);
         ItemStack stack = new ItemStack(item);
-        if (!(item instanceof BlockItem) || !isCreativeStackAllowed(player, stack) || !canGrant(player, stack)) {
+        if (!CatalogueItems.includes(item, Registries.ITEM.getId(item))
+            || !isCreativeStackAllowed(player, stack) || !canGrant(player, stack)) {
             return false;
         }
 
@@ -225,7 +227,8 @@ public final class RackNetworking {
         if (!canEdit(player)) return false;
         Item item = Registries.ITEM.get(itemId);
         ItemStack granted = new ItemStack(item);
-        if (!(item instanceof BlockItem) || !isCreativeStackAllowed(player, granted) || !canGrant(player, granted)) {
+        if (!CatalogueItems.includes(item, Registries.ITEM.getId(item))
+            || !isCreativeStackAllowed(player, granted) || !canGrant(player, granted)) {
             return false;
         }
         boolean accepted = RackInventory.of(player).takePickerItem(expectedCursor, granted);

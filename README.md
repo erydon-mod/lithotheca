@@ -4,14 +4,24 @@ Lithotheca is a Creative block picker and extended hotbar for Minecraft 1.20.1 o
 
 - Open Lithotheca using the plaque above the Creative inventory tabs or press the remappable **L** key. Press it again to close. Click Search or use **Ctrl+F** to type. The original default **B** moves to **L** once when upgrading.
 - Browse with **Match**, **Nearby**, **Browse**, or **Hotbar**. Results group related types together, with the closest matches and direct search words first. Hotbar shows the blocks in your current palette. **Shapes** is selected on opening, with **Textures** beside it on the right.
-- Use the small cross beside a filter to clear it. Search narrows the current view and the other active filters. Reopening the picker restores its default filters.
+- Click a filter and type to find one of its values. Use the small cross beside a filter to clear it. The main search keeps your words as you change filters or modes and shows matches in the new view. Reopening the picker restores its default filters.
+- In **Match → Textures**, a Hewn Glacium Block shows its Glacium finishes first, then weaves containing Glacium, then Hewn Blocks in other stones. Slopes and arches keep their geometry and style when changing stones. Choose a single material or clear the material filter to change this selection.
+- In **Match → Shapes**, aim at an ERYDON column to find Daedalon capitals in the same stone and finish immediately after it. Capitals lead back to their shafts, Georgian coping leads to finials, and fountain basins lead to the plinths they accept. Search **plinth** or **fountain** to find both parts of a tiered fountain. For designs that span different Conquest categories, a filter marked **+ matching parts** includes the pieces from that design. Picking the filter value yourself makes it exact.
+- Aim at a Daedalon **Entasis Column** to see its six compatible Standard capitals in **Shapes**. In **Textures**, its fresh and aged versions appear together, followed by the same column in other stones. Choose a material to see that stone’s two entasis shafts, or broaden **Shape** to **Column** to include other shafts. Its foot forms automatically when placed.
+- Choose **Botanikos** under **Source**, or aim at one of its garden blocks. **Forms** keeps the plant species, so Boxwood Hedge leads to the boxwood topiary ball. **Species** keeps the form, so the same hedge leads to Yew Hedge. Search and **Colour** narrow either selection. Each topiary species has one item for all three sizes.
+- Use **Colour** to find blocks by their visible colours. A block can appear under several swatches. For example, Conquest’s Wisteria Blossoms appear under Green, Purple and Pink, while its plain leaves appear under Green. The dropdown only offers colours found in the current selection.
+- Choose **Conquest Reforged** under **Source** to browse by **Category**, **Material**, **Finish**, and **Colour**. Under **Trees and Plants** you can combine a plant group such as flowers or ferns with a colour. The main search can narrow this further to a particular plant.
+- When matching finishes in Conquest or an installed profile, the active pivot shows which form it is holding. Click it again to include other forms. The ERYDON-family view keeps its separate **Shape** filter.
 - Base stone labels show the active Honed, Polished, or Ganosis finish from ERYDON. A shared filter lists each finish present in its current results. Base finish is used when the owning finish information is unavailable.
 - Left-click a result to hold one block on the cursor. Clicking a hotbar slot swaps its contents with the held stack. Adding or replacing a stack makes that slot active. Click anywhere outside the hotbar to discard the held stack. You can also drag a block onto a slot.
+- Find Daedalon's Olympian Statue Swap Medallions under **Swap Medallion**, or search for **swap**. Matching an Olympian statue also offers its medallion. ERYDON's black, white, bronze and silver covers are grouped under **Surface Cover**.
 - Scroll through one continuous hotbar that scales to show every slot. Mod Menu lets you choose between zero and eighteen extra slots. Extra slots are real per-player storage. Install Lithotheca on the server as well for multiplayer storage.
 - In the world, middle-click selects a matching stack or fills the first empty slot across the extended bar. When the bar is full, Pick Block follows vanilla's replacement rule and puts the displaced stack in the main inventory if there is space.
 - In Creative inventory, the extra slots beside the plaque use the normal cursor to pick up, place, split, or distribute stacks. Pick up a stack and use the Creative trash slot to delete it.
 
 The local catalogue caches stable block information for each source. An absent mod stays in the cache and disappears from picker results until it returns. Hide duplicates keeps the ERYDON result when Themelios supplies the same catalogue entry. Inferred third-party matches remain individually selectable.
+
+Use **Profiles** in the picker to check for a shared profile for an installed mod. Apply a matching profile, paste an install code from the website, or import a `.lithotheca.json` file. Remove a profile from the same panel to restore the usual grouping. **Export block list** saves the actual block items in your instance for the website's profile editor.
 
 Lithotheca uses the approved animated plaque and ERYDON's installed marble and font assets when available.
 
@@ -33,6 +43,7 @@ If the working folder is synced by OneDrive, use `-PlithothecaBuildDir=<local ou
 - Try REI, JEI, and EMI separately. Check their search fields, recipe navigation, and wheel handling.
 - With Creative inventory open, type a word containing L in its search field and REI or EMI's search field. Check that the shortcut works again after leaving the field.
 - With Axiom, scroll across the join between the first and last hotbar slots in both directions and check that the builder slot is included. Try its editor, context menu, flight-speed control, saved hotbars, and pick block.
+- With an Axiom Builder Tool selected, open and close Lithotheca with L and check that the same tool stays selected. Typing in a focused search field or using an Axiom control bound to L should still work.
 
 ## Licence
 

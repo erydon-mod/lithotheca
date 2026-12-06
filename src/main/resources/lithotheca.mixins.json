@@ -15,7 +15,8 @@
     "LithothecaCreativeScreenMixin",
     "LithothecaCreativeInventoryListenerMixin",
     "LithothecaHandledCreativeRackMixin",
-    "LithothecaHandledScreenAccessor"
+    "LithothecaHandledScreenAccessor",
+    "LithothecaSpriteContentsAccessor"
   ],
   "injectors": {"defaultRequire": 1}
 }

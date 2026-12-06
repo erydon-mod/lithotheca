@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.ToIntFunction;
 import java.util.regex.Pattern;
 
 /** Evidence used to rank a third-party palette. A shared colour or generic form is insufficient. */
@@ -76,8 +77,21 @@ public final class RelatedBlocks {
     }
 
     public static int score(CatalogueEntry target, CatalogueEntry candidate, boolean textures) {
-        if (target.id().equals(candidate.id())) return 1000;
+        return scorer(target, textures).applyAsInt(candidate);
+    }
 
+    public static ToIntFunction<CatalogueEntry> scorer(CatalogueEntry target, boolean textures) {
+        ToIntFunction<CatalogueEntry> parts = textures ? entry -> 0 : DesignParts.scorer(target);
+        return candidate -> {
+            if (target.id().equals(candidate.id())) return 1000;
+            int part = parts.applyAsInt(candidate);
+            // An explicit counterpart can be identified even when the inferred material is just "Stone".
+            if (part > 0) return 500 + part;
+            return paletteScore(target, candidate, textures);
+        };
+    }
+
+    private static int paletteScore(CatalogueEntry target, CatalogueEntry candidate, boolean textures) {
         Profile reference = target.related();
         Profile other = candidate.related();
         if (!reference.kind().equals(other.kind())) return 0;

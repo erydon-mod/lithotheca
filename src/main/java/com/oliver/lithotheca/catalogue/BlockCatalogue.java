@@ -10,7 +10,6 @@ import net.minecraft.block.Block;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.Item;
-import net.minecraft.item.Items;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.tag.TagKey;
 import net.minecraft.resource.ResourceManager;
@@ -24,6 +23,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
@@ -32,9 +32,10 @@ public final class BlockCatalogue {
     private static final Logger LOGGER = LoggerFactory.getLogger("lithotheca");
     private static final Comparator<Seed> ID_ORDER = Comparator.comparing(Seed::id);
 
-    private static volatile Catalogue catalogue = new Catalogue(List.of(), Map.of());
+    private static volatile Catalogue catalogue = new Catalogue(List.of(), Map.of(), Set.of());
+    private static volatile Map<String, List<Seed>> seedsBySource = Map.of();
     private static volatile String status = "Preparing block catalogue...";
-    private static Map<String, List<RegisteredBlock>> registered = Map.of();
+    private static Map<String, List<RegisteredItem>> registered = Map.of();
     private static Map<String, Map<String, CatalogueClassifier.Facts>> factsBySource = Map.of();
     private static boolean initialized;
     private static boolean started;
@@ -48,9 +49,10 @@ public final class BlockCatalogue {
     public static void initialize() {
         if (initialized) return;
         initialized = true;
+        BlockColours.initialize();
 
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
-            registered = collectRegisteredBlocks();
+            registered = collectRegisteredItems();
             started = true;
             refresh(client);
         });
@@ -81,19 +83,32 @@ public final class BlockCatalogue {
         return status;
     }
 
-    private static Map<String, List<RegisteredBlock>> collectRegisteredBlocks() {
-        Map<String, List<RegisteredBlock>> sources = new TreeMap<>();
+    static Set<String> sourceIds() {
+        return seedsBySource.keySet();
+    }
+
+    static List<Seed> seeds(String source) {
+        return seedsBySource.getOrDefault(source, List.of());
+    }
+
+    static boolean hasActiveProfile(String source) {
+        return source != null && catalogue.profileSources().contains(source);
+    }
+
+    private static Map<String, List<RegisteredItem>> collectRegisteredItems() {
+        Map<String, List<RegisteredItem>> sources = new TreeMap<>();
         for (Item item : Registries.ITEM) {
-            if (!(item instanceof BlockItem blockItem) || item == Items.AIR) continue;
             Identifier id = Registries.ITEM.getId(item);
-            Block block = blockItem.getBlock();
+            if (!CatalogueItems.includes(item, id)) continue;
+            String shapeHint = item instanceof BlockItem blockItem
+                    ? CatalogueClassifier.shapeHint(blockItem.getBlock()) : CatalogueClassifier.UNKNOWN;
             sources.computeIfAbsent(id.getNamespace(), namespace -> new ArrayList<>())
-                    .add(new RegisteredBlock(id, item, block, CatalogueClassifier.shapeHint(block)));
+                    .add(new RegisteredItem(id, item, shapeHint));
         }
         return sources;
     }
 
-    private static void refresh(MinecraftClient client) {
+    static void refresh(MinecraftClient client) {
         if (!started) return;
         if (building) {
             refreshPending = true;
@@ -103,11 +118,13 @@ public final class BlockCatalogue {
         refreshPending = false;
 
         Map<String, List<Seed>> sources = new LinkedHashMap<>();
-        registered.forEach((namespace, blocks) -> sources.put(namespace, snapshot(blocks)));
+        registered.forEach((namespace, items) -> sources.put(namespace, snapshot(items)));
+        seedsBySource = Map.copyOf(sources);
         FamilyFinishes.Snapshot finishes = FamilyFinishes.capture(sources.values().stream()
             .flatMap(List::stream).map(Seed::id).toList());
         Map<String, Map<String, CatalogueClassifier.Facts>> previousFacts = factsBySource;
-        CompletableFuture.supplyAsync(() -> build(sources, previousFacts, finishes)).whenComplete((result, error) ->
+        CompletableFuture.supplyAsync(() -> build(sources, previousFacts, finishes, CatalogueProfiles.activeProfiles()))
+            .whenComplete((result, error) ->
                 client.execute(() -> {
                     building = false;
                     if (error == null && !refreshPending) {
@@ -120,27 +137,31 @@ public final class BlockCatalogue {
                     if (error == null) factsBySource = result.facts();
                     if (refreshPending) refresh(client);
                 })
-        );
+            );
     }
 
-    private static List<Seed> snapshot(List<RegisteredBlock> blocks) {
-        List<Seed> seeds = new ArrayList<>(blocks.size());
-        for (RegisteredBlock registeredBlock : blocks) {
-            Item item = registeredBlock.item();
-            Block block = registeredBlock.block();
-            List<String> tags = useSyncedTags
-                    ? Stream.concat(block.getRegistryEntry().streamTags(), item.getRegistryEntry().streamTags())
-                            .map(TagKey::id).map(Identifier::toString).distinct().sorted().toList()
-                    : List.of();
-            seeds.add(new Seed(registeredBlock.id(), registeredBlock.shapeHint(), item.getName().getString(), tags));
+    private static List<Seed> snapshot(List<RegisteredItem> items) {
+        List<Seed> seeds = new ArrayList<>(items.size());
+        for (RegisteredItem registeredItem : items) {
+            Item item = registeredItem.item();
+            List<String> tags = useSyncedTags ? tags(item) : List.of();
+            seeds.add(new Seed(registeredItem.id(), registeredItem.shapeHint(), item.getName().getString(), tags));
         }
         seeds.sort(ID_ORDER);
-        return seeds;
+        return List.copyOf(seeds);
+    }
+
+    private static List<String> tags(Item item) {
+        Stream<TagKey<Block>> blockTags = item instanceof BlockItem blockItem
+                ? blockItem.getBlock().getRegistryEntry().streamTags() : Stream.empty();
+        return Stream.concat(blockTags, item.getRegistryEntry().streamTags())
+                .map(TagKey::id).map(Identifier::toString).distinct().sorted().toList();
     }
 
     private static BuildResult build(Map<String, List<Seed>> sources,
                                      Map<String, Map<String, CatalogueClassifier.Facts>> previousFacts,
-                                     FamilyFinishes.Snapshot finishes) {
+                                     FamilyFinishes.Snapshot finishes,
+                                     Map<String, CatalogueProfile> profiles) {
         Map<Identifier, CatalogueEntry> byId = new LinkedHashMap<>();
         Map<String, Map<String, CatalogueClassifier.Facts>> sourceFacts = new LinkedHashMap<>();
 
@@ -148,23 +169,26 @@ public final class BlockCatalogue {
             Map<String, CatalogueClassifier.Facts> facts = previousFacts.get(namespace);
             if (facts == null) facts = CatalogueCache.facts(namespace, seeds);
             sourceFacts.put(namespace, facts);
+            CatalogueProfile profile = profiles.get(namespace);
             for (Seed seed : seeds) {
+                CatalogueProfile.Entry override = profile == null ? null : profile.entries().get(seed.id());
                 CatalogueEntry entry = CatalogueClassifier.entry(seed.id(), facts.get(seed.id().getPath()),
-                        seed.tags(), seed.name(), finishes.resolve(seed.id()));
+                        seed.tags(), seed.name(), finishes.resolve(seed.id()), override, profile != null);
                 byId.put(seed.id(), entry);
             }
         });
         FamilyDuplicates.mark(byId);
-        return new BuildResult(new Catalogue(List.copyOf(byId.values()), Map.copyOf(byId)), sourceFacts);
+        return new BuildResult(new Catalogue(List.copyOf(byId.values()), Map.copyOf(byId), Set.copyOf(profiles.keySet())),
+                sourceFacts);
     }
 
     record Seed(Identifier id, String shapeHint, String name, List<String> tags) {
     }
 
-    private record RegisteredBlock(Identifier id, Item item, Block block, String shapeHint) {
+    private record RegisteredItem(Identifier id, Item item, String shapeHint) {
     }
 
-    private record Catalogue(List<CatalogueEntry> entries, Map<Identifier, CatalogueEntry> byId) {
+    private record Catalogue(List<CatalogueEntry> entries, Map<Identifier, CatalogueEntry> byId, Set<String> profileSources) {
     }
 
     private record BuildResult(Catalogue catalogue, Map<String, Map<String, CatalogueClassifier.Facts>> facts) {

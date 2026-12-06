@@ -1,6 +1,7 @@
 package com.oliver.lithotheca.client;
 
 import com.oliver.lithotheca.Lithotheca;
+import com.oliver.lithotheca.catalogue.CatalogueItems;
 import com.oliver.lithotheca.client.screen.LithothecaScreen;
 import com.oliver.lithotheca.rack.RackProtocol;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -14,7 +15,7 @@ import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.item.ItemStack;
-import net.minecraft.item.BlockItem;
+import net.minecraft.item.Item;
 import net.minecraft.network.PacketByteBuf;
 import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
@@ -157,9 +158,11 @@ public final class ClientRack {
         return available() && ClientPlayNetworking.canSend(RackProtocol.CURSOR_ACTION);
     }
 
-    public static void takePickerItem(Identifier item) {
-        if (!(Registries.ITEM.get(item) instanceof BlockItem) || !pickerCursor().isEmpty()) return;
-        enqueuePickerAction(new PickerCursorQueue.Action(RackProtocol.CURSOR_TAKE, item, -1));
+    public static void takePickerItem(Identifier itemId) {
+        Item item = Registries.ITEM.get(itemId);
+        Identifier registeredId = Registries.ITEM.getId(item);
+        if (!CatalogueItems.includes(item, registeredId) || !pickerCursor().isEmpty()) return;
+        enqueuePickerAction(new PickerCursorQueue.Action(RackProtocol.CURSOR_TAKE, registeredId, -1));
     }
 
     public static void exchangePickerSlot(int index) {

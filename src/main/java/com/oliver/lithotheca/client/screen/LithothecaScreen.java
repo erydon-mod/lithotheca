@@ -1,9 +1,17 @@
 package com.oliver.lithotheca.client.screen;
 
 import com.oliver.lithotheca.catalogue.BlockCatalogue;
+import com.oliver.lithotheca.catalogue.BlockColour;
+import com.oliver.lithotheca.catalogue.BlockColours;
+import com.oliver.lithotheca.catalogue.BotanikosCatalogue;
 import com.oliver.lithotheca.catalogue.CatalogueEntry;
+import com.oliver.lithotheca.catalogue.CatalogueItems;
 import com.oliver.lithotheca.catalogue.CatalogueOrder;
+import com.oliver.lithotheca.catalogue.CatalogueProfiles;
+import com.oliver.lithotheca.catalogue.CollectionParts;
+import com.oliver.lithotheca.catalogue.DesignParts;
 import com.oliver.lithotheca.catalogue.FamilyMatchOrder;
+import com.oliver.lithotheca.catalogue.FamilyTextureMatch;
 import com.oliver.lithotheca.catalogue.RelatedBlocks;
 import com.oliver.lithotheca.client.ClientRack;
 import net.fabricmc.loader.api.FabricLoader;
@@ -25,6 +33,8 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -33,38 +43,51 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.Function;
 import java.util.function.ToIntFunction;
 
 public final class LithothecaScreen extends Screen {
     private static final int NORMAL_SLOTS = 9;
     private static final int SCROLLBAR_WIDTH = 10;
     private static final int MENU_ROW = 16;
+    private static final int CATEGORY_MENU_ROW = 14;
+    private static final int MENU_SEARCH_HEIGHT = 20;
     private static final int BUTTON_HEIGHT = 16;
     private static final int CLEAR_FILTER_WIDTH = 16;
     private static final int NAV_GAP = 8;
     private static final int DONE_WIDTH = 48;
-    private static final List<String> FAMILY_SOURCES = List.of("erydon", "themelios", "erydon_themelios", "daedalon");
-    private static final Set<String> BUILT_IN = Set.of("erydon", "themelios", "daedalon", "minecraft");
+    private static final int PROFILES_WIDTH = 65;
+    private static final String CONQUEST = "conquest";
+    private static final String MATCHING_MATERIALS = "$matching_materials";
+    private static final String ENTASIS_SHAPE = "Entasis Column";
+    private static final List<String> FAMILY_SOURCES = List.of("erydon", "themelios", "erydon_themelios", "daedalon", BotanikosCatalogue.SOURCE);
+    private static final Set<String> BUILT_IN = Set.of("erydon", "themelios", "daedalon", BotanikosCatalogue.SOURCE, "minecraft", CONQUEST);
     private static final List<String> SURFACE_FINISHES = List.of("honed", "polished", "ganosis", "");
 
     private enum Mode { MATCH, NEARBY, BROWSE, HOTBAR }
     private enum Pivot { SHAPES, TEXTURES }
     private enum Facet {
-        MATERIAL(CatalogueEntry::material),
-        TEXTURE(CatalogueEntry::texture),
-        SHAPE(CatalogueEntry::shape),
-        SOURCE(CatalogueEntry::source);
+        CATEGORY, MATERIAL, TEXTURE, SHAPE, COLOUR, SOURCE;
 
-        final Function<CatalogueEntry, String> read;
-
-        Facet(Function<CatalogueEntry, String> read) {
-            this.read = read;
+        String singleValue(CatalogueEntry entry) {
+            return switch (this) {
+                case CATEGORY -> entry.style();
+                case MATERIAL -> entry.material();
+                case TEXTURE -> entry.texture();
+                case SHAPE -> entry.shape();
+                case SOURCE -> entry.source();
+                case COLOUR -> throw new IllegalStateException("Blocks can have several colours");
+            };
         }
     }
 
+    private static final List<Facet> GENERAL_FACETS = List.of(Facet.MATERIAL, Facet.TEXTURE, Facet.SHAPE, Facet.COLOUR, Facet.SOURCE);
+    private static final List<Facet> PROFILE_FACETS = List.of(Facet.CATEGORY, Facet.MATERIAL, Facet.TEXTURE, Facet.COLOUR, Facet.SOURCE);
+    private static final List<Facet> GARDEN_FACETS = List.of(Facet.MATERIAL, Facet.SHAPE, Facet.COLOUR, Facet.SOURCE);
+
     private final Screen parent;
     private final Map<Facet, String> filters = new EnumMap<>(Facet.class);
+    private final Set<Facet> automaticFilters = EnumSet.noneOf(Facet.class);
+    private final Map<Facet, Set<Identifier>> matchingParts = new EnumMap<>(Facet.class);
     private final Map<Facet, LithothecaTheme.Button> filterButtons = new EnumMap<>(Facet.class);
     private final Map<Facet, ButtonWidget> clearFilterButtons = new EnumMap<>(Facet.class);
     private final Map<Mode, LithothecaTheme.Button> modeButtons = new EnumMap<>(Mode.class);
@@ -78,13 +101,17 @@ public final class LithothecaScreen extends Screen {
 
     private LithothecaTheme theme;
     private TextFieldWidget search;
+    private TextFieldWidget facetSearch;
     private LithothecaTheme.Button duplicatesButton;
     private Mode mode = Mode.BROWSE;
     private Pivot pivot = Pivot.SHAPES;
     private Facet openFacet;
+    private List<String> menuOptions = List.of();
     private List<String> menuValues = List.of();
     private int menuFirst;
     private int menuSelected;
+    private boolean menuPointerDown;
+    private boolean menuScrollbarDragging;
     private List<CatalogueEntry> catalogue = List.of();
     private Set<Identifier> nearbyIds;
     private List<CatalogueEntry> nearby = List.of();
@@ -92,6 +119,10 @@ public final class LithothecaScreen extends Screen {
     private List<CatalogueEntry> results = List.of();
     private Identifier targetId;
     private CatalogueEntry target;
+    private CollectionParts.PlacedPart placedPart = CollectionParts.PlacedPart.NONE;
+    private ToIntFunction<CatalogueEntry> inferredScore;
+    private FamilyTextureMatch textureMatch;
+    private boolean defaultStatueShape;
     private BlockPos targetPosition;
     private CatalogueEntry preview;
     private boolean cursorPress;
@@ -105,6 +136,8 @@ public final class LithothecaScreen extends Screen {
     private String query = "";
     private Text baseTextureLabel = tr("base_finish");
     private int searchDelay;
+    private int colourRevision;
+    private int colourRefreshDelay;
     private int resultRow;
     private int keyboardResult;
     private int keyboardSlot;
@@ -129,18 +162,26 @@ public final class LithothecaScreen extends Screen {
             ClientRack.refresh();
         }
         layout();
-        openFacet = null;
+        closeFacet();
         filterButtons.clear();
         clearFilterButtons.clear();
         modeButtons.clear();
         pivotButtons.clear();
         scrollbarGrab = -1;
+        menuPointerDown = false;
         cursorPress = false;
         pressedSlot = -1;
         dragging = false;
         int doneLeft = contentLeft + contentWidth - DONE_WIDTH;
         addDrawableChild(theme.new Button(textRenderer, doneLeft, panelTop + 11,
                 DONE_WIDTH, BUTTON_HEIGHT, Text.translatable("gui.done"), button -> close()));
+        Text profiles = tr("profiles.title");
+        var profilesButton = addDrawableChild(theme.new Button(textRenderer,
+                doneLeft - duplicateWidth() - PROFILES_WIDTH - 8, panelTop + 11,
+                PROFILES_WIDTH, BUTTON_HEIGHT, profiles, button -> {
+                    if (client != null) client.setScreen(new LithothecaProfilesScreen(this, filters.get(Facet.SOURCE)));
+                }));
+        profilesButton.setTooltip(Tooltip.of(profiles));
 
         int pivotLeft = contentLeft + searchWidth + NAV_GAP;
         int pivotWidth = contentWidth - searchWidth - NAV_GAP;
@@ -163,10 +204,19 @@ public final class LithothecaScreen extends Screen {
         search.setMaxLength(120);
         search.setText(query);
         search.setChangedListener(value -> {
+            if (!value.equals(query)) preview = null;
             query = value;
             searchDelay = 2;
         });
         addDrawableChild(search);
+        facetSearch = new TextFieldWidget(textRenderer, 0, 0, 1, 12, tr("find_filter"));
+        facetSearch.setDrawsBackground(false);
+        facetSearch.setEditableColor(LithothecaTheme.CONTROL_TEXT);
+        facetSearch.setPlaceholder(tr("find_filter"));
+        facetSearch.setMaxLength(80);
+        facetSearch.setVisible(false);
+        facetSearch.setChangedListener(this::filterMenuValues);
+        addSelectableChild(facetSearch);
         int duplicateWidth = duplicateWidth();
         duplicatesButton = addDrawableChild(theme.new Button(textRenderer, doneLeft - duplicateWidth - 4, panelTop + 11,
                 duplicateWidth, BUTTON_HEIGHT, Text.empty(), button -> {
@@ -176,12 +226,10 @@ public final class LithothecaScreen extends Screen {
                 }));
 
         for (Facet facet : Facet.values()) {
-            LithothecaTheme.Button filter = addControl(contentLeft, contentWidth, facet.ordinal(), Facet.values().length,
-                    filterY, tr(facet), () -> toggleFacet(facet));
-            int right = filter.getX() + filter.getWidth();
-            filter.setWidth(filter.getWidth() - CLEAR_FILTER_WIDTH - 2);
+            LithothecaTheme.Button filter = addDrawableChild(theme.new Button(textRenderer, contentLeft, filterY,
+                    1, BUTTON_HEIGHT, facetLabel(facet), button -> toggleFacet(facet)));
             filterButtons.put(facet, filter);
-            clearFilterButtons.put(facet, addClearFilterButton(facet, right - CLEAR_FILTER_WIDTH));
+            clearFilterButtons.put(facet, addClearFilterButton(facet, contentLeft));
         }
         updateControls();
         rebuildResults();
@@ -195,7 +243,7 @@ public final class LithothecaScreen extends Screen {
     }
 
     private ButtonWidget addClearFilterButton(Facet facet, int x) {
-        Text label = tr("clear_filter", tr(facet));
+        Text label = tr("clear_filter", facetLabel(facet));
         ButtonWidget clear = new ButtonWidget(x, filterY, CLEAR_FILTER_WIDTH, BUTTON_HEIGHT, label,
                 button -> clearFilter(facet), text -> text.get()) {
             @Override
@@ -215,8 +263,12 @@ public final class LithothecaScreen extends Screen {
     }
 
     private void clearFilter(Facet facet) {
-        filters.remove(facet);
-        openFacet = null;
+        automaticFilters.remove(facet);
+        matchingParts.remove(facet);
+        if (facet == Facet.SHAPE) defaultStatueShape = false;
+        if (facet == Facet.SOURCE) changeSource("");
+        else filters.remove(facet);
+        closeFacet();
         updateControls();
         rebuildResults();
     }
@@ -282,6 +334,7 @@ public final class LithothecaScreen extends Screen {
         ItemStack picked = state.getBlock().getPickStack(client.world, targetPosition, state);
         if (!picked.isEmpty()) {
             targetId = Registries.ITEM.getId(picked.getItem());
+            placedPart = CollectionParts.placedPart(targetId, state, client.world, targetPosition);
             target = BlockCatalogue.find(targetId);
         }
     }
@@ -311,38 +364,133 @@ public final class LithothecaScreen extends Screen {
     private void setMode(Mode value) {
         mode = value;
         filters.clear();
+        automaticFilters.clear();
+        refreshInferredScore();
+        textureMatch = null;
+        defaultStatueShape = false;
         if (mode == Mode.MATCH && target != null) {
             if (!inferredMatch()) {
-                filters.put(Facet.MATERIAL, target.material());
-                filters.put(pivot == Pivot.TEXTURES ? Facet.SHAPE : Facet.TEXTURE,
-                        pivot == Pivot.TEXTURES ? target.shape() : target.texture());
+                if (hasCatalogueFilters(target.source())) {
+                    filters.put(Facet.SOURCE, target.source());
+                    if (conquestFilters() && target.style().equals(CatalogueEntry.CONQUEST_PLANTS_CATEGORY)) {
+                        filters.put(Facet.CATEGORY, CatalogueEntry.CONQUEST_PLANTS_CATEGORY);
+                    }
+                }
+                applyMatchFilters(target);
             }
             preview = target;
         }
         if (mode == Mode.NEARBY && nearbyIds == null) captureNearby();
         if (mode == Mode.HOTBAR) hotbar = readHotbar();
+        refreshMatchingParts();
         if (search != null) {
-            query = "";
-            search.setText(query);
             updateControls();
             rebuildResults();
         }
     }
 
     private void setPivot(Pivot value) {
-        if (pivot == value) return;
-        pivot = value;
-        CatalogueEntry reference = preview == null ? target : preview;
-        if (!inferredMatch()) {
-            filters.remove(value == Pivot.TEXTURES ? Facet.TEXTURE : Facet.SHAPE);
-            if (reference != null) {
-                Facet fixed = value == Pivot.TEXTURES ? Facet.SHAPE : Facet.TEXTURE;
-                filters.put(fixed, fixed.read.apply(reference));
-                filters.put(Facet.MATERIAL, reference.material());
-            }
+        if (pivot == value) {
+            if (profileFilters() && !botanikosFilters() && value == Pivot.TEXTURES && filters.containsKey(Facet.SHAPE)) clearFilter(Facet.SHAPE);
+            return;
         }
+        pivot = value;
+        refreshInferredScore();
+        CatalogueEntry reference = mode == Mode.MATCH ? target : preview;
+        preview = reference;
+        textureMatch = null;
+        defaultStatueShape = false;
+        if (!inferredMatch()) {
+            Facet explored = value == Pivot.SHAPES ? Facet.SHAPE : botanikosFilters() ? Facet.MATERIAL : Facet.TEXTURE;
+            filters.remove(explored);
+            automaticFilters.remove(explored);
+            filters.remove(Facet.MATERIAL, MATCHING_MATERIALS);
+            if (reference != null && inFilterProfile(reference)) applyMatchFilters(reference);
+        }
+        refreshMatchingParts();
         updateControls();
         rebuildResults();
+    }
+
+    private void applyMatchFilters(CatalogueEntry entry) {
+        if (botanikosFilters()) {
+            Facet fixed = pivot == Pivot.SHAPES ? Facet.MATERIAL : Facet.SHAPE;
+            String value = fixed.singleValue(entry);
+            if (!value.equals("Unclassified")) setDefaultFilter(fixed, value);
+            return;
+        }
+        Facet fixed = pivot == Pivot.TEXTURES ? Facet.SHAPE : Facet.TEXTURE;
+        textureMatch = pivot == Pivot.TEXTURES && !profileFilters() ? FamilyTextureMatch.forEntry(entry) : null;
+        defaultStatueShape = fixed == Facet.SHAPE && entry.source().equals("daedalon") && entry.shape().equals("Statue");
+        String value = fixed == Facet.SHAPE && hasEntasisShape(entry) ? ENTASIS_SHAPE : fixed.singleValue(entry);
+        if (!profileFilters() || !value.equals("Unclassified")) setDefaultFilter(fixed, value);
+        else filters.remove(fixed);
+        if (textureMatch != null) {
+            filters.put(Facet.MATERIAL, MATCHING_MATERIALS);
+        } else if (!profileFilters() || !entry.material().equals("Unclassified")) {
+            setDefaultFilter(Facet.MATERIAL, entry.material());
+        } else {
+            filters.remove(Facet.MATERIAL);
+            if (!filters.containsKey(Facet.CATEGORY)) setDefaultFilter(Facet.CATEGORY, entry.style());
+        }
+    }
+
+    private void setDefaultFilter(Facet facet, String value) {
+        filters.put(facet, value);
+        automaticFilters.add(facet);
+    }
+
+    private void refreshMatchingParts() {
+        matchingParts.clear();
+        if (mode != Mode.MATCH || pivot != Pivot.SHAPES || target == null
+                || !target.source().equals(filters.get(Facet.SOURCE)) || !profileFilters() || botanikosFilters()) return;
+        // Authored sets can span two profile categories or materials. Only broaden an automatic
+        // suggestion, for the specific registered partner IDs. Choosing the value makes it strict.
+        for (CatalogueEntry entry : DesignParts.companions(target, catalogue)) {
+            for (Facet facet : automaticFilters) {
+                String value = filters.get(facet);
+                if (value != null && !value.equals(facet.singleValue(entry))) {
+                    matchingParts.computeIfAbsent(facet, ignored -> new HashSet<>()).add(entry.id());
+                }
+            }
+        }
+    }
+
+    private boolean conquestFilters() {
+        return CONQUEST.equals(filters.get(Facet.SOURCE));
+    }
+
+    private static boolean hasCatalogueFilters(String source) {
+        return source != null && (CONQUEST.equals(source) || BotanikosCatalogue.SOURCE.equals(source) || CatalogueProfiles.activeProfile(source));
+    }
+
+    private boolean botanikosFilters() {
+        return BotanikosCatalogue.SOURCE.equals(filters.get(Facet.SOURCE)) && !CatalogueProfiles.activeProfile(BotanikosCatalogue.SOURCE);
+    }
+
+    private boolean profileFilters() {
+        return hasCatalogueFilters(filters.get(Facet.SOURCE));
+    }
+
+    private boolean conquestPlantFilters() {
+        return conquestFilters() && CatalogueEntry.CONQUEST_PLANTS_CATEGORY.equals(filters.get(Facet.CATEGORY));
+    }
+
+    private boolean inFilterProfile(CatalogueEntry entry) {
+        return profileFilters() ? entry.source().equals(filters.get(Facet.SOURCE)) : !entry.source().equals(CONQUEST);
+    }
+
+    private Text facetLabel(Facet facet) {
+        if (botanikosFilters()) {
+            if (facet == Facet.MATERIAL) return tr("botanikos.species");
+            if (facet == Facet.SHAPE) return tr("conquest.form");
+        }
+        if (conquestFilters()) {
+            if (facet == Facet.MATERIAL && conquestPlantFilters()) return tr("conquest.plant_group");
+            if (facet == Facet.TEXTURE) return tr(conquestPlantFilters() ? "conquest.plant_condition" : "conquest.finish");
+        }
+        if (profileFilters() && facet == Facet.TEXTURE) return tr("conquest.finish");
+        return tr(facet);
     }
 
     private void updateControls() {
@@ -355,23 +503,61 @@ public final class LithothecaScreen extends Screen {
         }
         for (var entry : pivotButtons.entrySet()) {
             entry.getValue().selected = entry.getKey() == pivot;
-            entry.getValue().setTooltip(Tooltip.of(tr(entry.getKey())));
+            Text label = pivotLabel(entry.getKey());
+            Text tooltip = label;
+            if (profileFilters() && !botanikosFilters() && entry.getKey() == Pivot.TEXTURES && pivot == Pivot.TEXTURES
+                    && filters.containsKey(Facet.SHAPE)) {
+                label = tr("facet_value", label, displayFacetValue(Facet.SHAPE, filters.get(Facet.SHAPE)));
+                tooltip = tr("release_form", label);
+            }
+            entry.getValue().setMessage(label);
+            entry.getValue().setTooltip(Tooltip.of(tooltip));
         }
-        for (var entry : filterButtons.entrySet()) {
-            Facet facet = entry.getKey();
-            LithothecaTheme.Button button = entry.getValue();
-            button.selected = filters.containsKey(facet);
-            Text label = filters.containsKey(facet)
-                    ? tr("facet_value", tr(facet), displayFacetValue(facet, filters.get(facet)))
-                    : tr(facet);
-            button.setMessage(label);
-            button.setTooltip(Tooltip.of(label));
-            clearFilterButtons.get(facet).active = filters.containsKey(facet);
-        }
+        updateFilterControls();
         Text duplicateLabel = tr(hideDuplicates ? "hide_duplicates_on" : "hide_duplicates_off");
         duplicatesButton.setMessage(duplicateLabel);
         duplicatesButton.selected = hideDuplicates;
         duplicatesButton.setTooltip(Tooltip.of(duplicateLabel));
+    }
+
+    private Text pivotLabel(Pivot value) {
+        if (!profileFilters()) return tr(value);
+        if (value == Pivot.SHAPES) return tr("conquest.forms");
+        if (botanikosFilters()) return tr("botanikos.species");
+        return tr(conquestPlantFilters() ? "conquest.plant_conditions" : "conquest.finishes");
+    }
+
+    private void updateFilterControls() {
+        List<Facet> visibleFacets = botanikosFilters() ? GARDEN_FACETS : profileFilters() ? PROFILE_FACETS : GENERAL_FACETS;
+        int columnWidth = (contentWidth + 3) / visibleFacets.size();
+        for (var entry : filterButtons.entrySet()) {
+            Facet facet = entry.getKey();
+            LithothecaTheme.Button button = entry.getValue();
+            ButtonWidget clear = clearFilterButtons.get(facet);
+            int index = visibleFacets.indexOf(facet);
+            button.active = button.visible = index >= 0;
+            clear.visible = button.visible;
+            clear.active = clear.visible && filters.containsKey(facet);
+            if (index < 0) continue;
+            int right = index == visibleFacets.size() - 1 ? contentLeft + contentWidth
+                    : contentLeft + (index + 1) * columnWidth - 3;
+            button.setX(contentLeft + index * columnWidth);
+            clear.setX(right - CLEAR_FILTER_WIDTH);
+            button.setWidth(Math.max(1, clear.getX() - button.getX() - 2));
+            button.selected = filters.containsKey(facet);
+            Text name = facetLabel(facet);
+            Text label = filters.containsKey(facet)
+                    ? tr("facet_value", name, displayFacetValue(facet, filters.get(facet)))
+                    : name;
+            if (matchingParts.containsKey(facet)) label = tr("with_parts", label);
+            button.setMessage(label);
+            button.setTooltip(Tooltip.of(facet == Facet.MATERIAL && textureMatch != null
+                    && MATCHING_MATERIALS.equals(filters.get(facet))
+                    ? tr("matching_materials_hint", textureMatch.reference().material()) : label));
+            Text clearLabel = tr("clear_filter", name);
+            clear.setMessage(clearLabel);
+            clear.setTooltip(Tooltip.of(clearLabel));
+        }
     }
 
     private void rebuildResults() {
@@ -381,30 +567,34 @@ public final class LithothecaScreen extends Screen {
         String[] terms = searchTerms();
         refreshBaseTextureLabel(terms);
         List<CatalogueEntry> matching = new ArrayList<>();
-        boolean inferred = inferredMatch();
-        ToIntFunction<CatalogueEntry> familyScore = mode == Mode.MATCH && target != null && FamilyMatchOrder.supports(target)
-                ? FamilyMatchOrder.scorer(target, pivot == Pivot.TEXTURES) : null;
-        boolean rankedMatch = inferred || familyScore != null;
-        Map<Identifier, Integer> matchScores = new LinkedHashMap<>();
+        boolean matchingMaterials = MATCHING_MATERIALS.equals(filters.get(Facet.MATERIAL)) && textureMatch != null;
+        CatalogueEntry reference = matchingMaterials ? textureMatch.reference() : mode == Mode.MATCH ? target : null;
+        if (reference != null && hiddenDuplicate(reference)) {
+            CatalogueEntry representative = BlockCatalogue.find(new Identifier(reference.duplicateGroup()));
+            if (representative != null) reference = representative;
+        }
+        Map<Identifier, Integer> inferredRanks = inferredScore == null ? Map.of() : new LinkedHashMap<>();
         for (CatalogueEntry entry : candidates()) {
             if (!matchesFilters(entry) || !matchesTerms(entry, terms)) continue;
             if (hiddenDuplicate(entry)) continue;
-            if (rankedMatch) {
-                int score;
-                if (inferred) {
-                    score = entry.id().equals(target.id()) ? Integer.MAX_VALUE
-                            : RelatedBlocks.score(target, entry, pivot == Pivot.TEXTURES);
-                } else {
-                    score = familyScore.applyAsInt(entry);
-                }
-                if (inferred && score <= 0) continue;
-                matchScores.put(entry.id(), score);
+            if (inferredScore != null) {
+                int score = inferredScore.applyAsInt(entry);
+                if (score <= 0) continue;
+                inferredRanks.put(entry.id(), score);
             }
             matching.add(entry);
         }
         if (mode != Mode.HOTBAR) {
-            CatalogueOrder.sort(matching, mode == Mode.MATCH ? target : null, query,
-                    rankedMatch ? entry -> matchScores.get(entry.id()) : null);
+            ToIntFunction<CatalogueEntry> score = null;
+            if (inferredScore != null) score = entry -> inferredRanks.get(entry.id());
+            else if (reference != null && FamilyMatchOrder.supports(reference)) {
+                score = FamilyMatchOrder.scorer(reference, pivot == Pivot.TEXTURES,
+                        mode == Mode.MATCH ? placedPart : CollectionParts.PlacedPart.NONE);
+            }
+            CatalogueOrder.sort(matching, reference, query, score);
+            if (matchingMaterials && query.isBlank()) {
+                matching.sort(Comparator.comparingInt(textureMatch::materialTier));
+            }
         }
         results = matching;
         if (preview == null || !results.contains(preview)) preview = results.isEmpty() ? null : results.get(0);
@@ -414,6 +604,10 @@ public final class LithothecaScreen extends Screen {
 
     private boolean inferredMatch() {
         return mode == Mode.MATCH && target != null && target.inferred();
+    }
+
+    private void refreshInferredScore() {
+        inferredScore = inferredMatch() ? RelatedBlocks.scorer(target, pivot == Pivot.TEXTURES) : null;
     }
 
     private List<CatalogueEntry> candidates() {
@@ -444,15 +638,38 @@ public final class LithothecaScreen extends Screen {
         return matchesOtherFilters(entry, null);
     }
 
+    private static boolean hasEntasisShape(CatalogueEntry entry) {
+        return !entry.profiled() && CollectionParts.isEntasis(entry.id());
+    }
+
     private boolean matchesOtherFilters(CatalogueEntry entry, Facet ignored) {
         for (var filter : filters.entrySet()) {
-            if (filter.getKey() != ignored && !filter.getValue().equals(filter.getKey().read.apply(entry))) return false;
+            Facet facet = filter.getKey();
+            if (facet == ignored) continue;
+            if (facet != Facet.SOURCE && facet != Facet.COLOUR && !inFilterProfile(entry)) return false;
+            if (!matchesFacet(entry, facet, filter.getValue())) return false;
         }
         return true;
     }
 
+    private boolean matchesFacet(CatalogueEntry entry, Facet facet, String value) {
+        if (facet == Facet.COLOUR) {
+            BlockColour colour = BlockColour.fromKey(value);
+            return colour != null && (BlockColours.mask(entry) & colour.bit()) != 0;
+        }
+        if (facet == Facet.MATERIAL && value.equals(MATCHING_MATERIALS)) {
+            return textureMatch != null && textureMatch.includes(entry);
+        }
+        if (value.equals(facet.singleValue(entry))) return true;
+        if (facet == Facet.SHAPE && ENTASIS_SHAPE.equals(value) && hasEntasisShape(entry)) return true;
+        Set<Identifier> partners = matchingParts.get(facet);
+        if (partners != null && partners.contains(entry.id())) return true;
+        return facet == Facet.SHAPE && defaultStatueShape && value.equals("Statue") && target != null
+                && mode == Mode.MATCH && CatalogueItems.isOlympianSelectorFor(entry.id(), target.id());
+    }
+
     private boolean inContext(CatalogueEntry entry) {
-        return !inferredMatch() || entry.id().equals(target.id()) || RelatedBlocks.score(target, entry, pivot == Pivot.TEXTURES) > 0;
+        return inferredScore == null || inferredScore.applyAsInt(entry) > 0;
     }
 
     private String[] searchTerms() {
@@ -468,26 +685,86 @@ public final class LithothecaScreen extends Screen {
 
     private void toggleFacet(Facet facet) {
         if (openFacet == facet) {
-            openFacet = null;
+            closeFacet();
             return;
         }
+        cursorPress = false;
+        dragging = false;
+        pressedSlot = -1;
+        scrollbarGrab = -1;
         openFacet = facet;
         if (facet == Facet.TEXTURE) refreshBaseTextureLabel(searchTerms());
+        menuOptions = facetValues(facet);
+        facetSearch.setX(menuX() + 6);
+        facetSearch.setY(menuY() + 5);
+        facetSearch.setWidth(menuWidth() - 12);
+        facetSearch.setText("");
+        filterMenuValues("");
+        facetSearch.setVisible(true);
+        setInitialFocus(facetSearch);
+    }
+
+    private void filterMenuValues(String query) {
+        if (openFacet == null) return;
+        String text = query.strip().toLowerCase(Locale.ROOT);
+        String[] terms = text.split("\\s+");
+        menuValues = text.isEmpty() ? menuOptions : menuOptions.stream().filter(value -> {
+            if (value.isEmpty()) return false;
+            String label = displayFacetValue(openFacet, value).getString();
+            String words = (label + " " + value).toLowerCase(Locale.ROOT);
+            for (String term : terms) {
+                if (!words.contains(term)) return false;
+            }
+            return true;
+        }).toList();
         menuFirst = 0;
-        menuValues = facetValues(facet);
-        menuSelected = Math.max(0, menuValues.indexOf(filters.getOrDefault(facet, "")));
-        if (menuSelected >= menuRows()) menuFirst = menuSelected - menuRows() + 1;
+        int current = menuValues.indexOf(filters.getOrDefault(openFacet, ""));
+        menuSelected = text.isEmpty() && current >= 0 ? current : 0;
+        revealSelectedFacetValue();
+    }
+
+    private void closeFacet() {
+        openFacet = null;
+        menuOptions = List.of();
+        menuValues = List.of();
+        menuScrollbarDragging = false;
+        if (facetSearch != null) {
+            if (getFocused() == facetSearch) setFocused(null);
+            facetSearch.setVisible(false);
+        }
     }
 
     private List<String> facetValues(Facet facet) {
         Set<String> values = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        int colourMask = 0;
         String[] terms = searchTerms();
         for (CatalogueEntry entry : candidates()) {
-            if (hiddenDuplicate(entry) || !matchesOtherFilters(entry, facet) || !matchesTerms(entry, terms)) continue;
-            if (inContext(entry)) values.add(facet.read.apply(entry));
+            // Source can move between profiles even if their filters have no values in common.
+            boolean sameProfile = inFilterProfile(entry);
+            if (facet != Facet.SOURCE && facet != Facet.COLOUR && !sameProfile) continue;
+            if (facet == Facet.SOURCE && !sameProfile) {
+                String colour = filters.get(Facet.COLOUR);
+                if (colour != null && !matchesFacet(entry, Facet.COLOUR, colour)) continue;
+            } else if (!matchesOtherFilters(entry, facet)) continue;
+            if (hiddenDuplicate(entry) || !matchesTerms(entry, terms)) continue;
+            if (inContext(entry)) {
+                if (facet == Facet.COLOUR) colourMask |= BlockColours.mask(entry);
+                else values.add(facet.singleValue(entry));
+                if (facet == Facet.SHAPE && hasEntasisShape(entry)) values.add(ENTASIS_SHAPE);
+                if (facet == Facet.MATERIAL && textureMatch != null && textureMatch.includes(entry)) {
+                    values.add(MATCHING_MATERIALS);
+                }
+            }
         }
         List<String> ordered = new ArrayList<>(values.size() + 1);
         ordered.add("");
+        if (facet == Facet.COLOUR) {
+            for (BlockColour colour : BlockColour.values()) {
+                if ((colourMask & colour.bit()) != 0) ordered.add(colour.key());
+            }
+            return ordered;
+        }
+        if (facet == Facet.MATERIAL && values.remove(MATCHING_MATERIALS)) ordered.add(MATCHING_MATERIALS);
         if (facet != Facet.SOURCE) {
             ordered.addAll(values);
             return ordered;
@@ -505,15 +782,44 @@ public final class LithothecaScreen extends Screen {
     private void reconcileFacets() {
         String source = filters.get(Facet.SOURCE);
         List<CatalogueEntry> remaining = candidates().stream()
-                .filter(entry -> (source == null || source.equals(entry.source())) && !hiddenDuplicate(entry) && inContext(entry))
+                .filter(entry -> (source == null || source.equals(entry.source()))
+                        && !hiddenDuplicate(entry) && inContext(entry))
                 .toList();
         for (Facet facet : Facet.values()) {
             String value = filters.get(facet);
             if (facet == Facet.SOURCE || value == null) continue;
-            List<CatalogueEntry> matching = remaining.stream().filter(entry -> value.equals(facet.read.apply(entry))).toList();
-            if (matching.isEmpty()) filters.remove(facet);
-            else remaining = matching;
+            List<CatalogueEntry> matching = remaining.stream().filter(entry -> (facet == Facet.COLOUR || inFilterProfile(entry))
+                    && matchesFacet(entry, facet, value)).toList();
+            if (facet == Facet.COLOUR && matching.isEmpty() && BlockColours.pending()) continue;
+            if (matching.isEmpty()) {
+                filters.remove(facet);
+                automaticFilters.remove(facet);
+                matchingParts.remove(facet);
+            } else remaining = matching;
         }
+    }
+
+    private void changeSource(String source) {
+        String previous = filters.get(Facet.SOURCE);
+        boolean hadProfile = profileFilters();
+        if (source.isEmpty()) filters.remove(Facet.SOURCE);
+        else filters.put(Facet.SOURCE, source);
+        if (!source.equals(previous) && (hadProfile || profileFilters())) {
+            automaticFilters.clear();
+            matchingParts.clear();
+            textureMatch = null;
+            defaultStatueShape = false;
+            filters.keySet().removeIf(facet -> facet != Facet.SOURCE && facet != Facet.COLOUR);
+        }
+        reconcileFacets();
+    }
+
+    void browseProfile(String source) {
+        choseMode = true;
+        setMode(Mode.BROWSE);
+        changeSource(source);
+        updateControls();
+        rebuildResults();
     }
 
     private int menuX() {
@@ -528,17 +834,56 @@ public final class LithothecaScreen extends Screen {
         return Math.min(contentWidth, 152);
     }
 
+    private int menuValuesY() {
+        return menuY() + MENU_SEARCH_HEIGHT;
+    }
+
+    private int menuRowHeight() {
+        return openFacet == Facet.CATEGORY ? CATEGORY_MENU_ROW : MENU_ROW;
+    }
+
     private int menuRows() {
-        return Math.min(10, Math.min(menuValues.size(), Math.max(1, (panelBottom() - menuY() - 5) / MENU_ROW)));
+        int room = Math.max(1, (panelBottom() - menuValuesY() - 5) / menuRowHeight());
+        int count = menuValues.size() + (showColourProgress() ? 1 : 0);
+        return Math.min(Math.max(1, count), room);
+    }
+
+    private boolean showColourProgress() {
+        return openFacet == Facet.COLOUR && BlockColours.pending() && menuValues.size() <= 1;
+    }
+
+    private int maxMenuFirst() {
+        return Math.max(0, menuValues.size() - menuRows());
+    }
+
+    private void scrollMenu(int first) {
+        if (menuValues.isEmpty()) return;
+        int rows = menuRows();
+        menuFirst = MathHelper.clamp(first, 0, maxMenuFirst());
+        menuSelected = MathHelper.clamp(menuSelected, menuFirst, menuFirst + rows - 1);
+    }
+
+    private void scrollMenuToPointer(double y) {
+        int rows = menuRows();
+        scrollMenu(LithothecaTheme.dropdownScrollTo(y, menuValuesY(), rows * menuRowHeight(), rows, menuValues.size()));
+    }
+
+    private void revealSelectedFacetValue() {
+        int rows = menuRows();
+        if (menuSelected < menuFirst) menuFirst = menuSelected;
+        else if (menuSelected >= menuFirst + rows) menuFirst = menuSelected - rows + 1;
     }
 
     private void selectFacetValue(int index) {
         String value = menuValues.get(index);
         Facet changed = openFacet;
-        if (value.isEmpty()) filters.remove(changed);
+        automaticFilters.remove(changed);
+        matchingParts.remove(changed);
+        if (changed == Facet.SHAPE) defaultStatueShape = false;
+        if (changed == Facet.SOURCE) changeSource(value);
+        else if (value.isEmpty()) filters.remove(changed);
         else filters.put(changed, value);
-        if (changed == Facet.SOURCE) reconcileFacets();
-        openFacet = null;
+        closeFacet();
         updateControls();
         rebuildResults();
     }
@@ -546,13 +891,19 @@ public final class LithothecaScreen extends Screen {
     @Override
     public void tick() {
         search.tick();
+        if (openFacet != null) facetSearch.tick();
         if (ClientRack.capacity() != extraSlots) layoutRack();
         List<CatalogueEntry> updated = BlockCatalogue.entries();
         if (catalogue != updated) {
             catalogue = updated;
             CatalogueEntry previousTarget = target;
             target = BlockCatalogue.find(targetId);
-            openFacet = null;
+            refreshInferredScore();
+            if (textureMatch != null) {
+                textureMatch = FamilyTextureMatch.forEntry(BlockCatalogue.find(textureMatch.reference().id()));
+                if (textureMatch == null) filters.remove(Facet.MATERIAL, MATCHING_MATERIALS);
+            }
+            closeFacet();
             icons.clear();
             resolveNearby();
             if (mode == Mode.HOTBAR) hotbar = readHotbar();
@@ -563,6 +914,10 @@ public final class LithothecaScreen extends Screen {
                     mode = Mode.BROWSE;
                     filters.clear();
                 }
+                if (!profileFilters() || botanikosFilters()) filters.remove(Facet.CATEGORY);
+                if (botanikosFilters()) filters.remove(Facet.TEXTURE);
+                refreshMatchingParts();
+                reconcileFacets();
                 updateControls();
                 rebuildResults();
             }
@@ -572,14 +927,41 @@ public final class LithothecaScreen extends Screen {
             if (!refreshed.equals(hotbar)) {
                 hotbar = refreshed;
                 String source = filters.get(Facet.SOURCE);
-                if (source != null && hotbar.stream().noneMatch(entry -> source.equals(entry.source()))) filters.remove(Facet.SOURCE);
-                reconcileFacets();
-                openFacet = null;
+                if (source != null && hotbar.stream().noneMatch(entry -> source.equals(entry.source()))) changeSource("");
+                else reconcileFacets();
+                closeFacet();
                 updateControls();
                 rebuildResults();
             }
         }
         if (searchDelay > 0 && --searchDelay == 0) rebuildResults();
+        if (colourRefreshDelay > 0) colourRefreshDelay--;
+        if (BlockColours.revision() != colourRevision && (colourRefreshDelay == 0 || !BlockColours.pending())) {
+            colourRevision = BlockColours.revision();
+            colourRefreshDelay = 20;
+            refreshColourResults();
+        }
+    }
+
+    private void refreshColourResults() {
+        boolean filteringByColour = filters.containsKey(Facet.COLOUR);
+        if (filteringByColour) {
+            int previousRow = resultRow;
+            rebuildResults();
+            resultRow = Math.min(previousRow, maxResultRow());
+        }
+        if (openFacet != null && (filteringByColour || openFacet == Facet.COLOUR)) {
+            List<String> options = facetValues(openFacet);
+            if (options.equals(menuOptions)) return;
+            String selected = menuValues.isEmpty() ? null : menuValues.get(menuSelected);
+            menuOptions = options;
+            filterMenuValues(facetSearch.getText());
+            int index = selected == null ? -1 : menuValues.indexOf(selected);
+            if (index >= 0) {
+                menuSelected = index;
+                revealSelectedFacetValue();
+            }
+        }
     }
 
     @Override
@@ -587,7 +969,7 @@ public final class LithothecaScreen extends Screen {
         theme.backdrop(draw, width, height);
         theme.panel(draw, panelLeft, panelTop, panelWidth, panelHeight);
         theme.heading(draw, textRenderer, title, contentLeft, panelTop + 6,
-                contentWidth - DONE_WIDTH - duplicateWidth() - 8, 24);
+                contentWidth - DONE_WIDTH - duplicateWidth() - PROFILES_WIDTH - 12, 24);
         int divider = contentLeft + searchWidth + NAV_GAP / 2;
         draw.fill(divider, searchY + 1, divider + 1, searchY + BUTTON_HEIGHT - 1, LithothecaTheme.BRONZE);
         theme.control(draw, contentLeft, searchY, searchWidth, BUTTON_HEIGHT,
@@ -658,6 +1040,8 @@ public final class LithothecaScreen extends Screen {
                 Text message = tr(mode == Mode.HOTBAR && hotbar.isEmpty() ? "empty_hotbar" : "no_results");
                 if (catalogue.isEmpty() && !BlockCatalogue.status().isBlank()) {
                     message = tr(BlockCatalogue.status().startsWith("Preparing") ? "catalogue_preparing" : "catalogue_unavailable");
+                } else if (filters.containsKey(Facet.COLOUR) && BlockColours.pending()) {
+                    message = tr("reading_colours");
                 }
                 drawText(draw, message, contentLeft + 4, gridTop + 6, gridColumns * resultCell - 8, LithothecaTheme.MUTED);
             }
@@ -751,6 +1135,14 @@ public final class LithothecaScreen extends Screen {
     }
 
     private static Text facetSummary(CatalogueEntry entry) {
+        if (!entry.profiled() && BotanikosCatalogue.isGardenPlant(entry.id())) {
+            return tr("preview_facets", namedFacetValue(entry.material()), namedFacetValue(entry.shape()));
+        }
+        if (entry.source().equals(CONQUEST)) {
+            boolean plant = entry.style().equals(CatalogueEntry.CONQUEST_PLANTS_CATEGORY);
+            return tr("preview_facets", displayConquestValue(Facet.TEXTURE, entry.texture(), plant),
+                    displayConquestValue(Facet.SHAPE, entry.shape(), plant));
+        }
         Text texture = entry.texture().equals("Standard") ? surfaceFinishLabel(entry.surfaceFinish())
                 : display(Facet.TEXTURE, entry.texture());
         return tr("preview_facets", texture, display(Facet.SHAPE, entry.shape()));
@@ -779,28 +1171,48 @@ public final class LithothecaScreen extends Screen {
     private void renderFacet(DrawContext draw, int mouseX, int mouseY) {
         int x = menuX();
         int w = menuWidth();
-        int height = menuRows() * MENU_ROW;
+        int rows = menuRows();
+        int rowHeight = menuRowHeight();
+        int valuesTop = menuValuesY();
+        int valuesWidth = menuValues.size() > rows ? w - LithothecaTheme.DROPDOWN_SCROLLBAR_WIDTH : w;
+        int textOffset = (rowHeight - textRenderer.fontHeight + 1) / 2;
         draw.getMatrices().push();
         draw.getMatrices().translate(0, 0, 400);
         int top = menuY();
-        draw.fill(x + 2, top + 2, x + w + 2, top + height + 2, 0x99000000);
-        draw.fill(x, top, x + w, top + height, 0xfff0e2cb);
-        draw.drawBorder(x, top, w, height, LithothecaTheme.BRONZE);
+        theme.dropdownPanel(draw, x, top, w, MENU_SEARCH_HEIGHT + rows * rowHeight);
+        theme.control(draw, x + 2, top + 2, w - 4, MENU_SEARCH_HEIGHT - 4, false, false, true);
+        facetSearch.render(draw, mouseX, mouseY, 0);
+        if (showColourProgress() && menuValues.size() < rows) {
+            drawText(draw, tr("reading_colours"), x + 6, valuesTop + menuValues.size() * rowHeight + textOffset,
+                    w - 12, LithothecaTheme.MUTED);
+        } else if (menuValues.isEmpty()) {
+            drawText(draw, tr("no_filter_values"), x + 6, valuesTop + textOffset, w - 12, LithothecaTheme.INK);
+        }
         Text hoveredFinish = null;
-        for (int row = 0; row < menuRows(); row++) {
-            int y = top + row * MENU_ROW;
+        for (int row = 0; row < rows && menuFirst + row < menuValues.size(); row++) {
+            int y = valuesTop + row * rowHeight;
             String value = menuValues.get(menuFirst + row);
             boolean family = openFacet == Facet.SOURCE && FAMILY_SOURCES.contains(value);
-            if (family) draw.fill(x + 1, y + 1, x + w - 1, y + MENU_ROW - 1, 0xffe7d3ad);
-            if (inside(mouseX, mouseY, x, y, w, MENU_ROW) || menuFirst + row == menuSelected) {
-                draw.fill(x + 1, y + 1, x + w - 1, y + MENU_ROW - 1, LithothecaTheme.SELECTED);
+            boolean hovered = inside(mouseX, mouseY, x, y, valuesWidth, rowHeight);
+            if (family) draw.fill(x + 1, y + 1, x + valuesWidth - 1, y + rowHeight - 1, 0xffe7d3ad);
+            if (hovered || menuFirst + row == menuSelected) {
+                draw.fill(x + 1, y + 1, x + valuesWidth - 1, y + rowHeight - 1, LithothecaTheme.SELECTED);
             }
-            if (family) draw.fill(x + 1, y + 2, x + 3, y + MENU_ROW - 2, LithothecaTheme.BRONZE);
+            if (family) draw.fill(x + 1, y + 2, x + 3, y + rowHeight - 2, LithothecaTheme.BRONZE);
             Text label = value.isEmpty() ? tr("all") : displayFacetValue(openFacet, value);
-            drawText(draw, family ? theme.branded(label) : label, x + 6, y + 4, w - 12, LithothecaTheme.INK);
-            if (openFacet == Facet.TEXTURE && value.equals("Standard")
-                    && inside(mouseX, mouseY, x, y, w, MENU_ROW)) hoveredFinish = label;
+            int labelX = x + 6;
+            BlockColour colour = openFacet == Facet.COLOUR ? BlockColour.fromKey(value) : null;
+            if (colour != null) {
+                int swatchY = y + (rowHeight - 9) / 2;
+                draw.fill(labelX, swatchY, labelX + 9, swatchY + 9, LithothecaTheme.INK);
+                draw.fill(labelX + 1, swatchY + 1, labelX + 8, swatchY + 8, colour.swatch());
+                labelX += 13;
+            }
+            drawText(draw, family ? theme.branded(label) : label, labelX, y + textOffset,
+                    x + valuesWidth - 6 - labelX, LithothecaTheme.INK);
+            if (openFacet == Facet.TEXTURE && value.equals("Standard") && hovered) hoveredFinish = label;
         }
+        theme.dropdownScrollbar(draw, x + w, valuesTop, rows * rowHeight, menuFirst, rows, menuValues.size());
         if (hoveredFinish != null) draw.drawTooltip(textRenderer, hoveredFinish, mouseX, mouseY);
         draw.getMatrices().pop();
     }
@@ -850,8 +1262,9 @@ public final class LithothecaScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double x, double y, int button) {
+        if (openFacet != null) return clickFacet(x, y, button);
         CatalogueEntry item = resultAt(x, y);
-        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && item != null && openFacet == null) {
+        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && item != null) {
             cursorPress = false;
             dragging = false;
             pressedSlot = -1;
@@ -863,7 +1276,7 @@ public final class LithothecaScreen extends Screen {
         if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) return super.mouseClicked(x, y, button);
         cursorPress = false;
         dragging = false;
-        int slot = openFacet == null ? slotAt(x, y) : -1;
+        int slot = slotAt(x, y);
         if (slot >= 0) {
             setFocused(null);
             keyboardSlot = slot;
@@ -875,14 +1288,11 @@ public final class LithothecaScreen extends Screen {
         }
         boolean wasHolding = !ClientRack.pickerCursor().isEmpty();
         if (wasHolding) ClientRack.discardPickerCursor();
-        if (openFacet != null) {
-            if (inside(x, y, menuX(), menuY(), menuWidth(), menuRows() * MENU_ROW)) {
-                selectFacetValue(menuFirst + ((int) y - menuY()) / MENU_ROW);
-                return true;
-            }
-            openFacet = null;
+        if (super.mouseClicked(x, y, button)) {
+            // Clicking a filter button makes Minecraft focus that button after its callback.
+            if (openFacet != null) setInitialFocus(facetSearch);
+            return true;
         }
-        if (super.mouseClicked(x, y, button)) return true;
         if (inside(x, y, contentLeft, searchY, searchWidth, BUTTON_HEIGHT)) {
             setInitialFocus(search);
             return true;
@@ -905,6 +1315,35 @@ public final class LithothecaScreen extends Screen {
         return wasHolding;
     }
 
+    private boolean clickFacet(double x, double y, int button) {
+        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) return true;
+        menuPointerDown = true;
+        int left = menuX();
+        int width = menuWidth();
+        int valuesTop = menuValuesY();
+        int rowHeight = menuRowHeight();
+        if (inside(x, y, left, menuY(), width, MENU_SEARCH_HEIGHT)) {
+            setInitialFocus(facetSearch);
+            facetSearch.mouseClicked(x, y, button);
+        } else if (inside(x, y, left, valuesTop, width, menuRows() * rowHeight)) {
+            if (maxMenuFirst() > 0 && x >= left + width - LithothecaTheme.DROPDOWN_SCROLLBAR_WIDTH) {
+                menuScrollbarDragging = true;
+                scrollMenuToPointer(y);
+            } else {
+                int index = menuFirst + ((int) y - valuesTop) / rowHeight;
+                if (index < menuValues.size()) selectFacetValue(index);
+            }
+        } else {
+            boolean clickedAnotherFilter = inside(x, y, contentLeft, filterY, contentWidth, BUTTON_HEIGHT)
+                    && !filterButtons.get(openFacet).isMouseOver(x, y);
+            closeFacet();
+            if (clickedAnotherFilter && super.mouseClicked(x, y, button) && openFacet != null) {
+                setInitialFocus(facetSearch);
+            }
+        }
+        return true;
+    }
+
     private void beginCursorPress(double x, double y, int slot) {
         cursorPress = true;
         pressedSlot = slot;
@@ -921,6 +1360,10 @@ public final class LithothecaScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (openFacet != null || menuPointerDown) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && menuScrollbarDragging) scrollMenuToPointer(y);
+            return true;
+        }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             if (scrollbarGrab >= 0) {
                 scrollToPointer(y);
@@ -936,6 +1379,15 @@ public final class LithothecaScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double x, double y, int button) {
+        if (openFacet != null || menuPointerDown) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+                if (menuScrollbarDragging) scrollMenuToPointer(y);
+                menuScrollbarDragging = false;
+                menuPointerDown = false;
+                setDragging(false);
+            }
+            return true;
+        }
         if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) return super.mouseReleased(x, y, button);
         if (scrollbarGrab >= 0) {
             scrollToPointer(y);
@@ -963,7 +1415,7 @@ public final class LithothecaScreen extends Screen {
     public boolean mouseScrolled(double x, double y, double amount) {
         int step = (int) Math.signum(amount);
         if (openFacet != null) {
-            menuFirst = MathHelper.clamp(menuFirst - step, 0, menuValues.size() - menuRows());
+            scrollMenu(menuFirst - step);
             return true;
         }
         if (inside(x, y, contentLeft, gridTop, scrollbarX() + SCROLLBAR_WIDTH - contentLeft, trackHeight())) {
@@ -977,10 +1429,11 @@ public final class LithothecaScreen extends Screen {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         boolean carrying = !ClientRack.pickerCursor().isEmpty();
         if (keyCode == GLFW.GLFW_KEY_ESCAPE && (openFacet != null || carrying)) {
-            openFacet = null;
+            closeFacet();
             ClientRack.discardPickerCursor();
             return true;
         }
+        if (openFacet != null) return facetKeyPressed(keyCode, scanCode, modifiers);
         if (keyCode == GLFW.GLFW_KEY_F && hasControlDown()) {
             setInitialFocus(search);
             return true;
@@ -989,19 +1442,6 @@ public final class LithothecaScreen extends Screen {
             if (keyCode != GLFW.GLFW_KEY_ENTER) return super.keyPressed(keyCode, scanCode, modifiers);
             if (searchDelay > 0) rebuildResults();
             setFocused(null);
-        }
-        if (openFacet != null) {
-            if (keyCode == GLFW.GLFW_KEY_DOWN || keyCode == GLFW.GLFW_KEY_UP) {
-                int step = keyCode == GLFW.GLFW_KEY_DOWN ? 1 : -1;
-                menuSelected = MathHelper.clamp(menuSelected + step, 0, menuValues.size() - 1);
-                if (menuSelected < menuFirst) menuFirst = menuSelected;
-                else if (menuSelected >= menuFirst + menuRows()) menuFirst = menuSelected - menuRows() + 1;
-                return true;
-            }
-            if (keyCode == GLFW.GLFW_KEY_ENTER) {
-                selectFacetValue(menuSelected);
-                return true;
-            }
         }
         int step = switch (keyCode) {
             case GLFW.GLFW_KEY_LEFT -> -1;
@@ -1028,6 +1468,26 @@ public final class LithothecaScreen extends Screen {
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
+    private boolean facetKeyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == GLFW.GLFW_KEY_DOWN || keyCode == GLFW.GLFW_KEY_UP) {
+            if (menuValues.isEmpty()) return true;
+            int step = keyCode == GLFW.GLFW_KEY_DOWN ? 1 : -1;
+            menuSelected = MathHelper.clamp(menuSelected + step, 0, menuValues.size() - 1);
+            revealSelectedFacetValue();
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+            if (!menuValues.isEmpty()) selectFacetValue(menuSelected);
+            return true;
+        }
+        return keyCode == GLFW.GLFW_KEY_TAB || facetSearch.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean charTyped(char chr, int modifiers) {
+        return openFacet == null ? super.charTyped(chr, modifiers) : facetSearch.charTyped(chr, modifiers);
+    }
+
     @Override
     public void close() {
         if (client != null) client.setScreen(parent);
@@ -1043,6 +1503,7 @@ public final class LithothecaScreen extends Screen {
     }
 
     private void refreshBaseTextureLabel(String[] terms) {
+        if (profileFilters()) return;
         Set<String> finishes = new LinkedHashSet<>();
         for (CatalogueEntry entry : candidates()) {
             if (entry.texture().equals("Standard") && !hiddenDuplicate(entry)
@@ -1066,7 +1527,26 @@ public final class LithothecaScreen extends Screen {
     }
 
     private Text displayFacetValue(Facet facet, String value) {
+        if (facet == Facet.COLOUR) return tr("colour." + value);
+        if (botanikosFilters() && (facet == Facet.MATERIAL || facet == Facet.SHAPE)) return display(facet, value);
+        if (facet == Facet.MATERIAL && value.equals(MATCHING_MATERIALS) && textureMatch != null) {
+            return tr("matching_materials", textureMatch.reference().material());
+        }
+        if (conquestFilters()) return displayConquestValue(facet, value, conquestPlantFilters());
+        if (profileFilters() && facet != Facet.SOURCE && !value.equals("Unclassified")) return Text.literal(value);
         return facet == Facet.TEXTURE && value.equals("Standard") ? baseTextureLabel : display(facet, value);
+    }
+
+    private static Text displayConquestValue(Facet facet, String value, boolean plant) {
+        if (facet == Facet.TEXTURE && plant && value.equals("Unclassified")) return tr("conquest.unspecified_condition");
+        String key = switch (facet) {
+            case MATERIAL, SHAPE -> "form";
+            case TEXTURE -> "condition";
+            default -> "";
+        };
+        if (key.isEmpty() || value.equals("Unclassified")) return display(facet, value);
+        return Text.translatableWithFallback("screen.lithotheca.conquest." + key + "."
+                + value.toLowerCase(Locale.ROOT).replace(' ', '_'), value);
     }
 
     private static Text surfaceFinishLabel(String finish) {
@@ -1082,13 +1562,29 @@ public final class LithothecaScreen extends Screen {
         if (facet == Facet.SOURCE && value.equals("erydon_themelios")) return tr("source.themelios");
         if (facet == Facet.SOURCE && BUILT_IN.contains(value)) return tr("source." + value);
         if (value.equals("Unclassified")) return tr("unclassified");
-        if (facet == Facet.TEXTURE && value.equals("Standard")) return tr("base_finish");
+        if (facet == Facet.CATEGORY) return Text.translatableWithFallback(
+                "screen.lithotheca.conquest.category." + value.toLowerCase(Locale.ROOT).replace(' ', '_'), value);
+        if (facet == Facet.TEXTURE) {
+            return switch (value) {
+                case "Standard" -> tr("base_finish");
+                case "Aged" -> tr("texture.aged");
+                case "Aged Tiled" -> tr("texture.aged_tiled");
+                case "Tiled" -> tr("texture.tiled");
+                case "Matte / Gloss" -> tr("texture.matte_gloss");
+                default -> namedFacetValue(value);
+            };
+        }
         if (facet == Facet.SOURCE) {
             return FabricLoader.getInstance().getModContainer(value)
                 .map(mod -> Text.literal(mod.getMetadata().getName()))
                 .orElseGet(() -> Text.literal(value));
         }
+        if (facet == Facet.MATERIAL || facet == Facet.SHAPE) return namedFacetValue(value);
         return Text.literal(value);
+    }
+
+    private static Text namedFacetValue(String value) {
+        return Text.translatableWithFallback("screen.lithotheca.value." + value.toLowerCase(Locale.ROOT).replace(' ', '_'), value);
     }
 
     private static Text tr(Enum<?> value) {

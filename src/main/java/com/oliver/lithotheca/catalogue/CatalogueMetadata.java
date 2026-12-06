@@ -97,12 +97,18 @@ final class CatalogueMetadata {
         }
 
         String[] materialAndFamily = path.split("_", 2);
-        if (materialAndFamily.length < 2) return List.of();
-        String material = materialAndFamily[0];
-        String family = materialAndFamily[1].replaceFirst("^aged_", "");
-        if (path.startsWith(SPARTAN_PREFIX)) {
+        String material;
+        String family;
+        if (path.equals("glaux")) {
+            material = "bronze";
+            family = "glaux";
+        } else if (path.startsWith(SPARTAN_PREFIX)) {
             material = path.substring(SPARTAN_PREFIX.length()).replaceFirst("_aged$", "");
             family = "spartan_promachos_statue";
+        } else {
+            if (materialAndFamily.length < 2) return List.of();
+            material = materialAndFamily[0];
+            family = materialAndFamily[1].replaceFirst("^aged_", "");
         }
 
         LinkedHashSet<String> terms = new LinkedHashSet<>();

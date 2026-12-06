@@ -2,11 +2,9 @@ package com.oliver.lithotheca.catalogue;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.ToIntFunction;
 import java.util.regex.Pattern;
@@ -19,7 +17,7 @@ public final class CatalogueOrder {
         "block", "slab", "stairs", "wall", "fence", "fence gate", "door", "trapdoor", "pane", "window",
         "layer", "slice", "slope", "roof", "post", "beam", "column", "cylinder", "capital", "arch", "surround",
         "cornice", "coping", "ceiling", "corbel", "frieze", "panel", "cover", "chimney", "light", "lamp",
-        "pendant", "lantern", "statue", "bust", "monument", "plinth", "finial", "urn", "planter", "basin",
+        "pendant", "lantern", "brazier", "oil burner", "statue", "medallion", "bust", "monument", "plinth", "finial", "urn", "planter", "basin",
         "fountain", "bench", "dome", "log", "foliage", "sapling", "flower", "groundcover", "ore", "fluid", "portal"
     );
 
@@ -31,46 +29,36 @@ public final class CatalogueOrder {
         if (entries.size() < 2) return;
         String phrase = SPACE.matcher(query.strip().toLowerCase(Locale.ROOT)).replaceAll(" ");
         Set<String> terms = words(phrase);
-        Map<String, Group> groups = new HashMap<>();
-        boolean targetIncluded = false;
+        String targetType = target == null ? "" : type(target);
+        List<Ranked> ranked = new ArrayList<>(entries.size());
         for (CatalogueEntry entry : entries) {
             int textRank = terms.isEmpty() ? 0 : textRank(entry, phrase, terms);
             int matchRank = matchScore == null ? 0 : matchScore.applyAsInt(entry);
-            groups.computeIfAbsent(type(entry), Group::new).add(new Ranked(entry, textRank, matchRank));
-            if (target != null && entry.id().equals(target.id())) targetIncluded = true;
+            String type = type(entry);
+            ranked.add(new Ranked(entry, textRank, target != null && entry.id().equals(target.id()),
+                    matchRank, type, typeIndex(type)));
         }
 
-        String targetType = target == null ? "" : type(target);
-        boolean knownTargetType = target != null && !targetType.equals("unclassified");
-        boolean pinTargetGroup = targetIncluded;
-        Comparator<Group> groupOrder = Comparator
-            .comparingInt((Group group) -> pinTargetGroup && group.type.equals(targetType) ? 0 : 1)
-            .thenComparing(Comparator.comparingInt((Group group) -> group.textRank).reversed())
-            .thenComparingInt(group -> knownTargetType && group.type.equals(targetType) ? 0 : 1)
-            .thenComparing(Comparator.comparingInt((Group group) -> group.matchRank).reversed())
-            .thenComparingInt(group -> typeIndex(group.type))
-            .thenComparing(group -> group.type, String.CASE_INSENSITIVE_ORDER);
-        Comparator<Ranked> withinGroup = Comparator
-            .comparingInt((Ranked ranked) -> target != null && ranked.entry.id().equals(target.id()) ? 0 : 1)
-            .thenComparing(Comparator.comparingInt(Ranked::textRank).reversed())
+        // An exact name, a matching statue selector or a closer finish belongs ahead of a weaker
+        // result, even across types. Keep types together within each level of relevance.
+        ranked.sort(Comparator.comparingInt(Ranked::textRank).reversed()
+            .thenComparing(Ranked::isTarget, Comparator.reverseOrder())
             .thenComparing(Comparator.comparingInt(Ranked::matchRank).reversed())
-            .thenComparing(ranked -> ranked.entry.shape(), String.CASE_INSENSITIVE_ORDER)
-            .thenComparing(ranked -> ranked.entry.material(), String.CASE_INSENSITIVE_ORDER)
-            .thenComparing(ranked -> ranked.entry.texture(), String.CASE_INSENSITIVE_ORDER)
-            .thenComparing(ranked -> ranked.entry.style(), String.CASE_INSENSITIVE_ORDER)
-            .thenComparing(ranked -> ranked.entry.displayName(), String.CASE_INSENSITIVE_ORDER)
-            .thenComparing(ranked -> ranked.entry.id());
+            .thenComparingInt(row -> row.type.equals(targetType) && !targetType.equals("unclassified") ? 0 : 1)
+            .thenComparingInt(Ranked::typeIndex)
+            .thenComparing(Ranked::type)
+            .thenComparing(row -> row.entry.shape(), String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(row -> row.entry.material(), String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(row -> row.entry.texture(), String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(row -> row.entry.style(), String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(row -> row.entry.displayName(), String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(row -> row.entry.id()));
 
-        List<Group> orderedGroups = new ArrayList<>(groups.values());
-        orderedGroups.sort(groupOrder);
         entries.clear();
-        for (Group group : orderedGroups) {
-            group.entries.sort(withinGroup);
-            for (Ranked ranked : group.entries) entries.add(ranked.entry);
-        }
+        for (Ranked row : ranked) entries.add(row.entry);
     }
 
-    private static String type(CatalogueEntry entry) {
+    static String type(CatalogueEntry entry) {
         String shape = entry.shape().toLowerCase(Locale.ROOT);
         if (shape.equals("block") || shape.equals("unclassified")) {
             String inferred = entry.related().shape();
@@ -95,6 +83,7 @@ public final class CatalogueOrder {
 
     private static int textRank(CatalogueEntry entry, String phrase, Set<String> terms) {
         String name = entry.displayName().toLowerCase(Locale.ROOT);
+        if (entry.id().toString().equals(phrase) || entry.id().getPath().equals(phrase)) return Integer.MAX_VALUE;
         String path = entry.id().getPath().replace('_', ' ');
         int phraseRank = name.equals(phrase) ? 4 : name.startsWith(phrase + " ") ? 3
             : containsPhrase(name, phrase) ? 2 : containsPhrase(path, phrase) ? 1 : 0;
@@ -108,7 +97,16 @@ public final class CatalogueOrder {
             if (pathWords.contains(term)) exact++;
             else if (hasPrefix(pathWords, term)) prefixes++;
         }
-        return phraseRank * 10_000 + exact * 100 + prefixes;
+        // A selector is labelled "Olympian God Statue" by Daedalon. Its actual Medallion form
+        // is stronger evidence for a medallion search than a motif mentioned only in aliases.
+        int facets = facetRank(phrase, entry.shape()) + facetRank(phrase, entry.material())
+            + facetRank(phrase, entry.texture()) + facetRank(phrase, entry.style()) + facetRank(phrase, entry.surfaceFinish());
+        return phraseRank * 10_000 + exact * 100 + facets + prefixes;
+    }
+
+    private static int facetRank(String phrase, String facet) {
+        if (facet.isEmpty() || facet.equals(CatalogueClassifier.UNKNOWN) || facet.length() > phrase.length()) return 0;
+        return containsPhrase(phrase, facet.toLowerCase(Locale.ROOT)) ? 10 : 0;
     }
 
     private static boolean containsPhrase(String text, String phrase) {
@@ -138,25 +136,6 @@ public final class CatalogueOrder {
         return words;
     }
 
-    private record Ranked(CatalogueEntry entry, int textRank, int matchRank) {
-    }
-
-    private static final class Group {
-        private final String type;
-        private final List<Ranked> entries = new ArrayList<>();
-        private int textRank = Integer.MIN_VALUE;
-        private int matchRank = Integer.MIN_VALUE;
-
-        private Group(String type) {
-            this.type = type;
-        }
-
-        private void add(Ranked entry) {
-            entries.add(entry);
-            if (entry.textRank > textRank || entry.textRank == textRank && entry.matchRank > matchRank) {
-                textRank = entry.textRank;
-                matchRank = entry.matchRank;
-            }
-        }
+    private record Ranked(CatalogueEntry entry, int textRank, boolean isTarget, int matchRank, String type, int typeIndex) {
     }
 }

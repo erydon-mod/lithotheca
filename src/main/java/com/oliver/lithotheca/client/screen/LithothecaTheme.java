@@ -7,6 +7,7 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.math.MathHelper;
 
 final class LithothecaTheme {
     static final int INK = 0xff201c18;
@@ -15,6 +16,7 @@ final class LithothecaTheme {
     static final int INSET = 0xffd9c9ae;
     static final int SELECTED = 0xffd8bd92;
     static final int CONTROL_TEXT = 0xfff8f3e8;
+    static final int DROPDOWN_SCROLLBAR_WIDTH = 8;
     private static final int LIGHT_BRONZE = 0xffe1c995;
 
     private static final Identifier CINZEL = new Identifier("erydon", "cinzel");
@@ -94,6 +96,31 @@ final class LithothecaTheme {
         draw.fill(left, top, left + width, top + height, 0x9f806547);
         draw.fill(left + 2, top + 2, left + width - 2, top + height - 2, 0xe3d6c5a9);
         draw.drawBorder(left, top, width, height, MUTED);
+    }
+
+    void dropdownPanel(DrawContext draw, int x, int top, int width, int height) {
+        draw.fill(x + 2, top + 2, x + width + 2, top + height + 2, 0x99000000);
+        draw.fill(x, top, x + width, top + height, 0xfff0e2cb);
+        draw.drawBorder(x, top, width, height, BRONZE);
+    }
+
+    void dropdownScrollbar(DrawContext draw, int right, int top, int height, int first, int rows, int options) {
+        if (options <= rows) return;
+        int left = right - DROPDOWN_SCROLLBAR_WIDTH;
+        int thumbHeight = dropdownThumbHeight(height, rows, options);
+        int thumbTop = top + Math.round((height - thumbHeight) * (first / (float) (options - rows)));
+        draw.fill(left + 1, top, right - 2, top + height, INSET);
+        draw.fill(left + 1, thumbTop, right - 2, thumbTop + thumbHeight, MUTED);
+    }
+
+    static int dropdownScrollTo(double mouseY, int top, int height, int rows, int options) {
+        int thumbHeight = dropdownThumbHeight(height, rows, options);
+        int offset = (int) Math.round((mouseY - top - thumbHeight / 2.0) * (options - rows) / (height - thumbHeight));
+        return MathHelper.clamp(offset, 0, options - rows);
+    }
+
+    private static int dropdownThumbHeight(int height, int rows, int options) {
+        return Math.max(6, height * rows / options);
     }
 
     void control(DrawContext draw, int x, int y, int width, int height, boolean highlighted, boolean selected, boolean enabled) {
@@ -196,6 +223,7 @@ final class LithothecaTheme {
     final class Button extends ButtonWidget {
         private final TextRenderer renderer;
         boolean selected;
+        boolean dropdown;
 
         Button(TextRenderer renderer, int x, int y, int width, int height, Text message, PressAction action) {
             super(x, y, width, height, message, action, DEFAULT_NARRATION_SUPPLIER);
@@ -205,10 +233,20 @@ final class LithothecaTheme {
         @Override
         protected void renderButton(DrawContext draw, int mouseX, int mouseY, float delta) {
             control(draw, getX(), getY(), width, height, hovered || isFocused(), selected, active || selected);
-            Text label = fit(renderer, branded(getMessage()), width - 10);
-            int x = getX() + (width - renderer.getWidth(label)) / 2;
+            int labelWidth = dropdown ? width - 14 : width;
+            Text label = fit(renderer, branded(getMessage()), labelWidth - 10);
+            int x = getX() + (labelWidth - renderer.getWidth(label)) / 2;
             int y = textY(getY(), height);
-            draw.drawTextWithShadow(renderer, label, x, y, active || selected ? CONTROL_TEXT : 0xffc6bda9);
+            int color = active || selected ? CONTROL_TEXT : 0xffc6bda9;
+            draw.drawTextWithShadow(renderer, label, x, y, color);
+            if (dropdown) {
+                int center = getX() + width - 11;
+                int top = getY() + (height - 3) / 2;
+                for (int row = 0; row < 3; row++) {
+                    int half = selected ? row : 2 - row;
+                    draw.fill(center - half, top + row, center + half + 1, top + row + 1, color);
+                }
+            }
         }
     }
 }

@@ -27,7 +27,7 @@ import java.util.Optional;
 final class CatalogueCache {
     private static final Logger LOGGER = LoggerFactory.getLogger("lithotheca");
     private static final Gson GSON = new Gson();
-    private static final String SCHEMA = "4";
+    private static final String SCHEMA = "5";
 
     private CatalogueCache() {
     }
@@ -42,7 +42,7 @@ final class CatalogueCache {
         Optional<ModContainer> container = loader.getModContainer(namespace);
         Optional<Path> vocabulary = container.flatMap(mod -> CatalogueMetadata.vocabularyPath(namespace, mod));
 
-        String fingerprint = fingerprint(seeds, container, vocabulary);
+        String fingerprint = fingerprint(namespace, seeds, container, vocabulary);
         Path file = directory.resolve(namespace + ".json");
         CachedSource cached = read(file);
         if (cached != null && fingerprint.equals(cached.fingerprint()) && isComplete(cached.facts(), seeds)) {
@@ -60,7 +60,7 @@ final class CatalogueCache {
         return facts;
     }
 
-    private static String fingerprint(List<BlockCatalogue.Seed> seeds, Optional<ModContainer> mod,
+    private static String fingerprint(String namespace, List<BlockCatalogue.Seed> seeds, Optional<ModContainer> mod,
                                       Optional<Path> vocabulary) {
         MessageDigest digest;
         try {
@@ -70,6 +70,11 @@ final class CatalogueCache {
         }
 
         add(digest, SCHEMA);
+        if (namespace.equals("conquest")) add(digest, "conquest-2");
+        if (namespace.equals(BotanikosCatalogue.SOURCE)) add(digest, "botanikos-garden-1");
+        if (namespace.equals("erydon") || namespace.equals("themelios") || namespace.equals("daedalon")) {
+            add(digest, "family-forms-2");
+        }
         FabricLoader loader = FabricLoader.getInstance();
         add(digest, loader.getModContainer("minecraft").map(CatalogueCache::version).orElse("minecraft"));
         mod.ifPresent(container -> addOrigin(digest, container));

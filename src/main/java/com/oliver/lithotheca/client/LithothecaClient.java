@@ -68,7 +68,7 @@ public final class LithothecaClient implements ClientModInitializer {
         }
         if (!picker && (client.player == null || client.interactionManager == null
             || !client.interactionManager.hasCreativeInventory()
-            || screen == null && (AxiomCompat.ownsGameplayInput() || AxiomCompat.opensAxiomControls(keyCode, scanCode)))) {
+            || screen == null && AxiomCompat.blocksPickerShortcut(keyCode, scanCode))) {
             return false;
         }
         if (action == GLFW.GLFW_PRESS) {

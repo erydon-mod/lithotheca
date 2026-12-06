@@ -34,6 +34,11 @@ public final class AxiomCompat {
         return ownsInput(false);
     }
 
+    public static boolean blocksPickerShortcut(int keyCode, int scanCode) {
+        // A selected Builder Tool owns gameplay actions, while opening the picker only changes the screen.
+        return ownsInput(false) || opensAxiomControls(keyCode, scanCode);
+    }
+
     private static boolean ownsInput(boolean includeBuilderSlot) {
         if (!INSTALLED) {
             return false;

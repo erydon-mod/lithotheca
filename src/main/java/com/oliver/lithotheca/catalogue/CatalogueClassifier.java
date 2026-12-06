@@ -17,7 +17,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 final class CatalogueClassifier {
     static final String UNKNOWN = "Unclassified";
@@ -52,6 +54,12 @@ final class CatalogueClassifier {
             Map.entry("striatus", "striped travertine")
     );
     private static final Set<String> FAMILY_SOURCES = Set.of("erydon", "themelios", "daedalon");
+    // Each authored stone description ends with its material type, such as marble or limestone.
+    private static final Map<String, String> STONE_TYPES = FAMILY_STONES.entrySet().stream()
+            .collect(Collectors.toUnmodifiableMap(entry -> title(entry.getKey()),
+                    entry -> entry.getValue().substring(entry.getValue().lastIndexOf(' ') + 1)));
+    private static final List<String> ARCHITECTURAL_FINISHES = List.of("white", "black", "bronze", "silver");
+    private static final List<String> GLAZING_FINISHES = List.of("crystal", "tinted", "bronze", "silver");
     private static final String DAEDALON_SPARTAN_PREFIX = "statue_spartan_promachos_";
     private static final Set<String> BROAD_MATERIALS = Set.of("Stone", "Wood", "Metal");
     private static final Set<String> MATERIAL_TAG_NAMESPACES = Set.of("material", "c", "forge", "minecraft");
@@ -83,7 +91,7 @@ final class CatalogueClassifier {
             "herringbone_bronze", "herringbone_grout", "weave_bronze", "weave_grout",
             "trim_bronze", "trim_silver", "guilloche_bronze", "guilloche_silver",
             "quatrefoil_bronze", "quatrefoil_silver", "rosette_bronze", "rosette_silver",
-            "aged", "ashlar", "hewn", "rusticated", "rock", "herringbone", "weave",
+            "aged_tiled", "aged", "tiled", "ashlar", "hewn", "rusticated", "rock", "herringbone", "weave",
             "trim", "guilloche", "quatrefoil", "rosette", "diaphanes"
     );
     // Daedalon's catalogue groups named designs by their form suffix.
@@ -132,23 +140,54 @@ final class CatalogueClassifier {
     static Facts classify(Identifier id, String shapeHint, List<String> aliases) {
         String namespace = id.getNamespace();
         String path = id.getPath();
+        if (namespace.equals("conquest")) return ConquestClassifier.classify(path, shapeHint, aliases);
+        if (namespace.equals(BotanikosCatalogue.SOURCE)) {
+            Facts plant = BotanikosCatalogue.classify(path, aliases);
+            if (plant != null) return plant;
+        }
         boolean family = FAMILY_SOURCES.contains(namespace);
         List<String> stones = family ? familyStones(namespace, path) : List.of();
-        String authoredShape = namespace.equals("daedalon") ? daedalonShape(path) : UNKNOWN;
-        String shape = knownOrElse(authoredShape, shape(path, shapeHint));
+        String shape = switch (namespace) {
+            case "daedalon" -> CatalogueItems.isOlympianSelector(id) ? "Medallion" : daedalonShape(path);
+            case "erydon" -> erydonShape(path);
+            default -> UNKNOWN;
+        };
+        if (shape.equals(UNKNOWN)) shape = shape(path, shapeHint);
         String style = style(namespace, path, stones);
         String texture = family ? familyTexture(path, stones) : firstToken(path, TEXTURE_TOKENS);
         String material = stones.isEmpty()
                 ? firstToken(path, MATERIAL_TOKENS)
                 : String.join(" / ", stones.stream().map(CatalogueClassifier::title).toList());
 
-        if (family && path.startsWith("glazing_")) material = "Glass";
-
         LinkedHashSet<String> terms = new LinkedHashSet<>(aliases);
+        if (namespace.equals("erydon") && path.startsWith("cover_")) {
+            material = firstToken(path, ARCHITECTURAL_FINISHES);
+            // The same inventory item supports both finishes through the placed block's finish property.
+            texture = "Matte / Gloss";
+            style = "Core";
+            terms.add("surface cover cladding facade panel matte gloss");
+        } else if (namespace.equals("erydon") && path.startsWith("glazing_")) {
+            material = "Glass";
+            texture = firstToken(path, GLAZING_FINISHES);
+            style = "Core";
+        } else if (namespace.equals("daedalon") && path.equals("glaux")) {
+            material = "Bronze";
+            texture = "Bronze";
+            style = "Core";
+        } else if (stones.isEmpty() && (namespace.equals("daedalon") ||
+                namespace.equals("erydon") && path.startsWith("ceiling_coffered_"))) {
+            String finish = firstToken(path, ARCHITECTURAL_FINISHES);
+            if (!finish.equals(UNKNOWN)) {
+                material = finish;
+                texture = finish;
+            }
+        }
+        if (namespace.equals("erydon") && path.endsWith("_ektabron")) terms.add("expandable plinth circular pedestal");
+        if (CatalogueItems.isOlympianSelector(id)) terms.add("olympian god statue swap medallion selector placer");
         stones.forEach(stone -> terms.add(FAMILY_STONES.get(stone)));
         if (family) {
             if (texture.equals("Standard")) terms.add("polished honed mirror ganosis");
-            if (texture.equals("Aged")) terms.add("weathered");
+            if (texture.equals("Aged") || texture.equals("Aged Tiled")) terms.add("weathered");
             if (style.equals("Modern")) terms.add("simple clean plain minimal contemporary");
             if (style.equals("Byzantine") || contains(path, "guilloche")) {
                 terms.add("byzantine guilloche motif");
@@ -165,28 +204,65 @@ final class CatalogueClassifier {
     }
 
     static CatalogueEntry entry(Identifier id, Facts facts, List<String> tags, String name, String surfaceFinish) {
+        return entry(id, facts, tags, name, surfaceFinish, null, false);
+    }
+
+    static CatalogueEntry entry(Identifier id, Facts facts, List<String> tags, String name, String surfaceFinish,
+                                CatalogueProfile.Entry override, boolean profiled) {
         boolean family = FAMILY_SOURCES.contains(id.getNamespace());
-        String taggedMaterial = taggedMaterial(tags);
+        boolean conquest = id.getNamespace().equals("conquest");
+        boolean gardenPlant = BotanikosCatalogue.isGardenPlant(id);
+        String taggedMaterial = conquest ? UNKNOWN : taggedMaterial(tags);
         String material = facts.material();
-        if ((!family || material.equals(UNKNOWN)) && !taggedMaterial.equals(UNKNOWN)
+        if (!gardenPlant && (!family || material.equals(UNKNOWN)) && !taggedMaterial.equals(UNKNOWN)
                 && (!BROAD_MATERIALS.contains(taggedMaterial) || material.equals(UNKNOWN))) {
             material = taggedMaterial;
         }
-        String shape = knownOrElse(facts.shape(), taggedShape(tags));
-        String style = family && !facts.style().equals(UNKNOWN)
+        String shape = conquest ? facts.shape() : knownOrElse(facts.shape(), taggedShape(tags));
+        String style = conquest || gardenPlant || family && !facts.style().equals(UNKNOWN)
                 ? facts.style()
                 : knownOrElse(taggedStyle(tags), facts.style());
+        String texture = facts.texture();
+        String profileTerms = "";
+        if (override != null) {
+            material = Objects.requireNonNullElse(override.material(), material);
+            texture = Objects.requireNonNullElse(override.finish(), texture);
+            shape = Objects.requireNonNullElse(override.form(), shape);
+            style = Objects.requireNonNullElse(override.category(), style);
+            profileTerms = String.join(" ", override.searchTerms());
+        }
         String searchText = String.join(" ", id.toString(), title(id.getPath()), name,
-                material, facts.texture(), shape, style, String.join(" ", facts.searchTerms()));
-        return new CatalogueEntry(id, id.getNamespace(), material, facts.texture(), shape, style,
+                material, texture, shape, style, String.join(" ", facts.searchTerms()));
+        if (CollectionParts.isFountainPlinth(id, shape, material)) {
+            searchText += " fountain fountains fountain plinth tiered fountain water feature";
+        }
+        if (CollectionParts.isFountainBasin(id, shape)) {
+            searchText += " plinth plinths";
+        }
+        if (CollectionParts.isEntasis(id)) {
+            searchText += " columns pillars shafts tapered tapering";
+        }
+        if (!profileTerms.isEmpty()) searchText += " " + profileTerms;
+        return new CatalogueEntry(id, id.getNamespace(), material, texture, shape, style,
                 searchText.toLowerCase(Locale.ROOT), "",
-                RelatedBlocks.profile(id, material, facts.texture(), shape, name, tags), name,
-                facts.texture().equals("Standard") ? surfaceFinish : "");
+                RelatedBlocks.profile(id, material, texture, shape, name, tags), name,
+                texture.equals("Standard") ? surfaceFinish : "", profiled);
     }
 
     static boolean hasStandardTexture(Identifier id) {
         return FAMILY_SOURCES.contains(id.getNamespace())
             && familyTexture(id.getPath(), familyStones(id.getNamespace(), id.getPath())).equals("Standard");
+    }
+
+    static boolean isFamilyStone(String material) {
+        if (STONE_TYPES.containsKey(material)) return true;
+        int separator = material.indexOf(" / ");
+        return separator > 0 && STONE_TYPES.containsKey(material.substring(0, separator))
+                && STONE_TYPES.containsKey(material.substring(separator + 3));
+    }
+
+    static String stoneType(String material) {
+        return STONE_TYPES.get(material);
     }
 
     private static List<String> familyStones(String namespace, String path) {
@@ -226,11 +302,25 @@ final class CatalogueClassifier {
     }
 
     private static String daedalonShape(String path) {
-        if (path.startsWith(DAEDALON_SPARTAN_PREFIX)) return "Statue";
+        if (path.equals("glaux") || path.startsWith(DAEDALON_SPARTAN_PREFIX)) return "Statue";
         if (path.endsWith("_hedra") || path.endsWith("_exedra")) return "Bench";
         for (String form : DAEDALON_FORMS) {
             if (path.endsWith("_" + form)) return title(form);
         }
+        return UNKNOWN;
+    }
+
+    private static String erydonShape(String path) {
+        if (path.startsWith("cover_")) return "Cover";
+        if (path.startsWith("glazing_")) {
+            if (path.endsWith("_vertical_diagonal") || contains(path, "slope")) return "Slope";
+            if (path.endsWith("_layer_vertical")) return "Vertical Layer";
+            if (path.endsWith("_block")) return "Block";
+            return "Pane";
+        }
+        if (path.endsWith("_ektabron")) return "Plinth";
+        if (path.endsWith("_brazier")) return "Brazier";
+        if (path.endsWith("_oil_burner")) return "Oil Burner";
         return UNKNOWN;
     }
 

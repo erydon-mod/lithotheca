@@ -66,6 +66,69 @@ class CatalogueOrderTest {
     }
 
     @Test
+    void directCapitalSearchOutranksTheTargetColumnThatMentionsCapitalAsAnAlias() {
+        CatalogueEntry column = entry("erydon:glacium_column_gothic", "Glacium Gothic Column");
+        CatalogueEntry capital = entry("daedalon:glacium_corinthian_capital", "Glacium Corinthian Capital");
+        assertTrue(column.searchText().contains("capital"));
+        List<CatalogueEntry> entries = new ArrayList<>(List.of(column, capital));
+
+        CatalogueOrder.sort(entries, column, "capital", FamilyMatchOrder.scorer(column, false));
+
+        assertEquals(List.of(capital, column), entries);
+    }
+
+    @Test
+    void aMedallionRanksAheadOfAFriezeThatUsesItAsAMotif() {
+        CatalogueEntry medallion = entry("daedalon:glacium_olympian_god_statue", "Glacium Olympian God Statue");
+        CatalogueEntry frieze = entry("daedalon:glacium_byzantine_frieze", "Glacium Byzantine Frieze", "medallion");
+        List<CatalogueEntry> entries = new ArrayList<>(List.of(frieze, medallion));
+
+        CatalogueOrder.sort(entries, null, "medallion", null);
+
+        assertEquals(List.of(medallion, frieze), entries);
+    }
+
+    @Test
+    void actualSurfaceFinishBeatsTheGenericFamilySearchVocabulary() {
+        Identifier glacium = new Identifier("erydon:glacium_block");
+        Identifier aganite = new Identifier("erydon:aganite_block");
+        CatalogueEntry polished = CatalogueClassifier.entry(glacium, CatalogueClassifier.classify(glacium, "Block", List.of()),
+                List.of(), "Glacium Block", "polished");
+        CatalogueEntry honed = CatalogueClassifier.entry(aganite, CatalogueClassifier.classify(aganite, "Block", List.of()),
+                List.of(), "Aganite Block", "honed");
+        assertTrue(honed.searchText().contains("polished"));
+        List<CatalogueEntry> entries = new ArrayList<>(List.of(honed, polished));
+
+        CatalogueOrder.sort(entries, null, "polished", null);
+
+        assertEquals(List.of(polished, honed), entries);
+    }
+
+    @Test
+    void exactRegistryIdLeadsLongerFormVariantsWhoseIdsContainTheQuery() {
+        CatalogueEntry exact = entry("erydon:glacium_trim_silver_slope_vertical", "Glacium Silver Trim Vertical Slope");
+        CatalogueEntry broad = entry("erydon:glacium_trim_silver_slope_vertical_shallow_broad",
+                "Glacium Silver Trim Broad Shallow Vertical Slope");
+        for (String query : List.of(exact.id().toString(), exact.id().getPath())) {
+            List<CatalogueEntry> entries = new ArrayList<>(List.of(broad, exact));
+            CatalogueOrder.sort(entries, broad, query, FamilyMatchOrder.scorer(broad, true));
+            assertEquals(List.of(exact, broad), entries);
+        }
+    }
+
+    @Test
+    void shapesKeepsTheTargetFinishAheadOfAnotherFinishInTheTargetShape() {
+        CatalogueEntry target = entry("erydon:glacium_trim_silver_slope_vertical", "Glacium Silver Trim Vertical Slope");
+        CatalogueEntry stairs = entry("erydon:glacium_trim_silver_stairs", "Glacium Silver Trim Stairs");
+        CatalogueEntry bronze = entry("erydon:glacium_trim_bronze_slope_vertical", "Glacium Bronze Trim Vertical Slope");
+        List<CatalogueEntry> entries = new ArrayList<>(List.of(bronze, target, stairs));
+
+        CatalogueOrder.sort(entries, target, "", FamilyMatchOrder.scorer(target, false));
+
+        assertEquals(List.of(target, stairs, bronze), entries);
+    }
+
+    @Test
     void thirdPartyDecorationsWithGenericBlockHintsStillGroupWithTheirActualForm() {
         CatalogueEntry thirdParty = entry("conquest:marble_athena_statue", "Marble Athena Statue");
         CatalogueEntry statue = entry("daedalon:striatus_aged_aphrodite_statue", "Striatus Aged Aphrodite Statue");
