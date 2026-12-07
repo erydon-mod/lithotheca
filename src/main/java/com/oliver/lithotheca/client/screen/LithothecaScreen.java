@@ -13,6 +13,7 @@ import com.oliver.lithotheca.catalogue.DesignParts;
 import com.oliver.lithotheca.catalogue.FamilyMatchOrder;
 import com.oliver.lithotheca.catalogue.FamilyTextureMatch;
 import com.oliver.lithotheca.catalogue.RelatedBlocks;
+import com.oliver.lithotheca.client.AxiomCompat;
 import com.oliver.lithotheca.client.ClientRack;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.block.BlockState;
@@ -47,6 +48,7 @@ import java.util.function.ToIntFunction;
 
 public final class LithothecaScreen extends Screen {
     private static final int NORMAL_SLOTS = 9;
+    private static final int SLOT_RIM = 3;
     private static final int SCROLLBAR_WIDTH = 10;
     private static final int MENU_ROW = 16;
     private static final int CATEGORY_MENU_ROW = 14;
@@ -115,7 +117,9 @@ public final class LithothecaScreen extends Screen {
     private List<CatalogueEntry> catalogue = List.of();
     private Set<Identifier> nearbyIds;
     private List<CatalogueEntry> nearby = List.of();
-    private List<CatalogueEntry> hotbar = List.of();
+    private int hotbarMatchSlot = -1;
+    private Identifier hotbarReferenceId;
+    private CatalogueEntry hotbarReference;
     private List<CatalogueEntry> results = List.of();
     private Identifier targetId;
     private CatalogueEntry target;
@@ -363,25 +367,38 @@ public final class LithothecaScreen extends Screen {
 
     private void setMode(Mode value) {
         mode = value;
+        if (mode == Mode.HOTBAR) rememberEquippedBlock();
+        if (mode == Mode.NEARBY && nearbyIds == null) captureNearby();
+        resetMatchFilters();
+    }
+
+    private CatalogueEntry matchReference() {
+        return switch (mode) {
+            case MATCH -> target;
+            case HOTBAR -> hotbarReference;
+            default -> null;
+        };
+    }
+
+    private void resetMatchFilters() {
         filters.clear();
         automaticFilters.clear();
         refreshInferredScore();
         textureMatch = null;
         defaultStatueShape = false;
-        if (mode == Mode.MATCH && target != null) {
+        CatalogueEntry reference = matchReference();
+        if (reference != null) {
             if (!inferredMatch()) {
-                if (hasCatalogueFilters(target.source())) {
-                    filters.put(Facet.SOURCE, target.source());
-                    if (conquestFilters() && target.style().equals(CatalogueEntry.CONQUEST_PLANTS_CATEGORY)) {
+                if (hasCatalogueFilters(reference.source())) {
+                    filters.put(Facet.SOURCE, reference.source());
+                    if (conquestFilters() && reference.style().equals(CatalogueEntry.CONQUEST_PLANTS_CATEGORY)) {
                         filters.put(Facet.CATEGORY, CatalogueEntry.CONQUEST_PLANTS_CATEGORY);
                     }
                 }
-                applyMatchFilters(target);
+                applyMatchFilters(reference);
             }
-            preview = target;
+            preview = reference;
         }
-        if (mode == Mode.NEARBY && nearbyIds == null) captureNearby();
-        if (mode == Mode.HOTBAR) hotbar = readHotbar();
         refreshMatchingParts();
         if (search != null) {
             updateControls();
@@ -396,7 +413,7 @@ public final class LithothecaScreen extends Screen {
         }
         pivot = value;
         refreshInferredScore();
-        CatalogueEntry reference = mode == Mode.MATCH ? target : preview;
+        CatalogueEntry reference = mode == Mode.MATCH || mode == Mode.HOTBAR ? matchReference() : preview;
         preview = reference;
         textureMatch = null;
         defaultStatueShape = false;
@@ -442,11 +459,12 @@ public final class LithothecaScreen extends Screen {
 
     private void refreshMatchingParts() {
         matchingParts.clear();
-        if (mode != Mode.MATCH || pivot != Pivot.SHAPES || target == null
-                || !target.source().equals(filters.get(Facet.SOURCE)) || !profileFilters() || botanikosFilters()) return;
+        CatalogueEntry reference = matchReference();
+        if (reference == null || pivot != Pivot.SHAPES
+                || !reference.source().equals(filters.get(Facet.SOURCE)) || !profileFilters() || botanikosFilters()) return;
         // Authored sets can span two profile categories or materials. Only broaden an automatic
         // suggestion, for the specific registered partner IDs. Choosing the value makes it strict.
-        for (CatalogueEntry entry : DesignParts.companions(target, catalogue)) {
+        for (CatalogueEntry entry : DesignParts.companions(reference, catalogue)) {
             for (Facet facet : automaticFilters) {
                 String value = filters.get(facet);
                 if (value != null && !value.equals(facet.singleValue(entry))) {
@@ -568,7 +586,7 @@ public final class LithothecaScreen extends Screen {
         refreshBaseTextureLabel(terms);
         List<CatalogueEntry> matching = new ArrayList<>();
         boolean matchingMaterials = MATCHING_MATERIALS.equals(filters.get(Facet.MATERIAL)) && textureMatch != null;
-        CatalogueEntry reference = matchingMaterials ? textureMatch.reference() : mode == Mode.MATCH ? target : null;
+        CatalogueEntry reference = matchingMaterials ? textureMatch.reference() : matchReference();
         if (reference != null && hiddenDuplicate(reference)) {
             CatalogueEntry representative = BlockCatalogue.find(new Identifier(reference.duplicateGroup()));
             if (representative != null) reference = representative;
@@ -584,17 +602,15 @@ public final class LithothecaScreen extends Screen {
             }
             matching.add(entry);
         }
-        if (mode != Mode.HOTBAR) {
-            ToIntFunction<CatalogueEntry> score = null;
-            if (inferredScore != null) score = entry -> inferredRanks.get(entry.id());
-            else if (reference != null && FamilyMatchOrder.supports(reference)) {
-                score = FamilyMatchOrder.scorer(reference, pivot == Pivot.TEXTURES,
-                        mode == Mode.MATCH ? placedPart : CollectionParts.PlacedPart.NONE);
-            }
-            CatalogueOrder.sort(matching, reference, query, score);
-            if (matchingMaterials && query.isBlank()) {
-                matching.sort(Comparator.comparingInt(textureMatch::materialTier));
-            }
+        ToIntFunction<CatalogueEntry> score = null;
+        if (inferredScore != null) score = entry -> inferredRanks.get(entry.id());
+        else if (reference != null && FamilyMatchOrder.supports(reference)) {
+            score = FamilyMatchOrder.scorer(reference, pivot == Pivot.TEXTURES,
+                    mode == Mode.MATCH ? placedPart : CollectionParts.PlacedPart.NONE);
+        }
+        CatalogueOrder.sort(matching, reference, query, score);
+        if (matchingMaterials && query.isBlank()) {
+            matching.sort(Comparator.comparingInt(textureMatch::materialTier));
         }
         results = matching;
         if (preview == null || !results.contains(preview)) preview = results.isEmpty() ? null : results.get(0);
@@ -603,35 +619,47 @@ public final class LithothecaScreen extends Screen {
     }
 
     private boolean inferredMatch() {
-        return mode == Mode.MATCH && target != null && target.inferred();
+        return inferredScore != null;
     }
 
     private void refreshInferredScore() {
-        inferredScore = inferredMatch() ? RelatedBlocks.scorer(target, pivot == Pivot.TEXTURES) : null;
+        CatalogueEntry reference = matchReference();
+        inferredScore = reference != null && reference.inferred() ? RelatedBlocks.scorer(reference, pivot == Pivot.TEXTURES) : null;
     }
 
     private List<CatalogueEntry> candidates() {
         return switch (mode) {
             case NEARBY -> nearby;
-            case HOTBAR -> hotbar;
+            case HOTBAR -> hotbarReference == null ? List.of() : catalogue;
             case MATCH, BROWSE -> catalogue;
         };
     }
 
-    private List<CatalogueEntry> readHotbar() {
-        Set<CatalogueEntry> entries = new LinkedHashSet<>();
-        for (int slot = 0; slot < totalSlots(); slot++) {
-            ItemStack stack = ClientRack.stack(slot);
-            if (stack.isEmpty()) continue;
-            CatalogueEntry entry = BlockCatalogue.find(Registries.ITEM.getId(stack.getItem()));
-            if (entry != null) entries.add(entry);
-        }
-        return List.copyOf(entries);
+    private void chooseHotbarReference(int slot) {
+        Identifier previous = hotbarReferenceId;
+        if (rememberHotbarBlock(slot) && !hotbarReferenceId.equals(previous)) resetMatchFilters();
+    }
+
+    private boolean rememberEquippedBlock() {
+        return hotbarReferenceId == null && client != null && !AxiomCompat.builderSlotActive()
+                && rememberHotbarBlock(ClientRack.selected());
+    }
+
+    private boolean rememberHotbarBlock(int slot) {
+        if (slot < 0 || slot >= totalSlots()) return false;
+        ItemStack stack = ClientRack.stack(slot);
+        if (stack.isEmpty()) return false;
+        Identifier id = Registries.ITEM.getId(stack.getItem());
+        if (!CatalogueItems.includes(stack.getItem(), id)) return false;
+        // Remember the item itself: normal cursor pickup empties its slot before the next tick.
+        hotbarMatchSlot = slot;
+        hotbarReferenceId = id;
+        hotbarReference = BlockCatalogue.find(id);
+        return true;
     }
 
     private boolean hiddenDuplicate(CatalogueEntry entry) {
-        // Hotbar reflects what the builder has stored, including the precise source they chose.
-        return mode != Mode.HOTBAR && hideDuplicates && entry.source().equals("themelios") && !entry.duplicateGroup().isEmpty();
+        return hideDuplicates && entry.source().equals("themelios") && !entry.duplicateGroup().isEmpty();
     }
 
     private boolean matchesFilters(CatalogueEntry entry) {
@@ -664,8 +692,9 @@ public final class LithothecaScreen extends Screen {
         if (facet == Facet.SHAPE && ENTASIS_SHAPE.equals(value) && hasEntasisShape(entry)) return true;
         Set<Identifier> partners = matchingParts.get(facet);
         if (partners != null && partners.contains(entry.id())) return true;
-        return facet == Facet.SHAPE && defaultStatueShape && value.equals("Statue") && target != null
-                && mode == Mode.MATCH && CatalogueItems.isOlympianSelectorFor(entry.id(), target.id());
+        CatalogueEntry reference = matchReference();
+        return facet == Facet.SHAPE && defaultStatueShape && value.equals("Statue") && reference != null
+                && CatalogueItems.isOlympianSelectorFor(entry.id(), reference.id());
     }
 
     private boolean inContext(CatalogueEntry entry) {
@@ -892,12 +921,17 @@ public final class LithothecaScreen extends Screen {
     public void tick() {
         search.tick();
         if (openFacet != null) facetSearch.tick();
-        if (ClientRack.capacity() != extraSlots) layoutRack();
+        if (ClientRack.capacity() != extraSlots) {
+            layoutRack();
+            if (mode == Mode.HOTBAR && rememberEquippedBlock()) resetMatchFilters();
+        }
         List<CatalogueEntry> updated = BlockCatalogue.entries();
         if (catalogue != updated) {
             catalogue = updated;
             CatalogueEntry previousTarget = target;
             target = BlockCatalogue.find(targetId);
+            CatalogueEntry previousHotbarReference = hotbarReference;
+            hotbarReference = BlockCatalogue.find(hotbarReferenceId);
             refreshInferredScore();
             if (textureMatch != null) {
                 textureMatch = FamilyTextureMatch.forEntry(BlockCatalogue.find(textureMatch.reference().id()));
@@ -906,8 +940,10 @@ public final class LithothecaScreen extends Screen {
             closeFacet();
             icons.clear();
             resolveNearby();
-            if (mode == Mode.HOTBAR) hotbar = readHotbar();
-            if (target != null && previousTarget == null && !choseMode && query.isEmpty()) {
+            if (mode == Mode.HOTBAR && hotbarReference != null && (previousHotbarReference == null
+                    || previousHotbarReference.profiled() != hotbarReference.profiled())) {
+                resetMatchFilters();
+            } else if (target != null && previousTarget == null && !choseMode && query.isEmpty()) {
                 setMode(Mode.MATCH);
             } else {
                 if (target == null && mode == Mode.MATCH) {
@@ -918,18 +954,6 @@ public final class LithothecaScreen extends Screen {
                 if (botanikosFilters()) filters.remove(Facet.TEXTURE);
                 refreshMatchingParts();
                 reconcileFacets();
-                updateControls();
-                rebuildResults();
-            }
-        }
-        if (mode == Mode.HOTBAR) {
-            List<CatalogueEntry> refreshed = readHotbar();
-            if (!refreshed.equals(hotbar)) {
-                hotbar = refreshed;
-                String source = filters.get(Facet.SOURCE);
-                if (source != null && hotbar.stream().noneMatch(entry -> source.equals(entry.source()))) changeSource("");
-                else reconcileFacets();
-                closeFacet();
                 updateControls();
                 rebuildResults();
             }
@@ -978,7 +1002,8 @@ public final class LithothecaScreen extends Screen {
             case MATCH -> tr(inferredMatch() ? "related_context" : "match_context", icon(target).getName());
             case NEARBY -> tr("nearby_context");
             case BROWSE -> tr("browse_context");
-            case HOTBAR -> tr("hotbar_context");
+            case HOTBAR -> hotbarReference == null ? modeLabel(Mode.HOTBAR)
+                    : tr("hotbar_context", icon(hotbarReference).getName());
         };
         drawText(draw, theme.branded(tr("results", context, results.size())), contentLeft, gridTop - 10, contentWidth, LithothecaTheme.MUTED);
 
@@ -995,8 +1020,14 @@ public final class LithothecaScreen extends Screen {
                 draw.drawTooltip(textRenderer, List.of(icon(hovered).getName(), sourceLabel(hovered), facetSummary(hovered)), mouseX, mouseY);
             }
             int slot = slotAt(mouseX, mouseY);
-            if (slot >= 0 && !ClientRack.stack(slot).isEmpty()) {
-                draw.drawItemTooltip(textRenderer, ClientRack.stack(slot), mouseX, mouseY);
+            ItemStack stack = slot >= 0 ? ClientRack.stack(slot) : ItemStack.EMPTY;
+            if (!stack.isEmpty()) {
+                if (mode == Mode.HOTBAR && onSlotRim(slot, mouseX, mouseY)) {
+                    boolean canMatch = CatalogueItems.includes(stack.getItem(), Registries.ITEM.getId(stack.getItem()));
+                    draw.drawTooltip(textRenderer, List.of(stack.getName(), tr(canMatch ? "match_slot" : "no_slot_matches")), mouseX, mouseY);
+                } else {
+                    draw.drawItemTooltip(textRenderer, stack, mouseX, mouseY);
+                }
             }
         }
         ItemStack held = ClientRack.pickerCursor();
@@ -1014,7 +1045,8 @@ public final class LithothecaScreen extends Screen {
         Text rackMessage = ClientRack.message();
         ItemStack held = ClientRack.pickerCursor();
         Text message = !held.isEmpty() ? tr("choose_slot", held.getName())
-                : rackMessage != null && !rackMessage.getString().isBlank() ? rackMessage : tr("drag_hint");
+                : rackMessage != null && !rackMessage.getString().isBlank() ? rackMessage
+                : tr(mode == Mode.HOTBAR ? "hotbar_match_hint" : "drag_hint");
         var lines = textRenderer.wrapLines(message, contentWidth);
         for (int line = 0; line < Math.min(2, lines.size()); line++) {
             draw.drawText(textRenderer, lines.get(line), contentLeft, top + line * 9, LithothecaTheme.MUTED, false);
@@ -1037,7 +1069,7 @@ public final class LithothecaScreen extends Screen {
                 drawScaledItem(draw, icon(entry), x + 2, y + 2, resultCell - 5);
             }
             if (results.isEmpty()) {
-                Text message = tr(mode == Mode.HOTBAR && hotbar.isEmpty() ? "empty_hotbar" : "no_results");
+                Text message = tr(mode == Mode.HOTBAR && hotbarReference == null ? "empty_hotbar" : "no_results");
                 if (catalogue.isEmpty() && !BlockCatalogue.status().isBlank()) {
                     message = tr(BlockCatalogue.status().startsWith("Preparing") ? "catalogue_preparing" : "catalogue_unavailable");
                 } else if (filters.containsKey(Facet.COLOUR) && BlockColours.pending()) {
@@ -1161,6 +1193,10 @@ public final class LithothecaScreen extends Screen {
             int y = rackY + slot / rackColumns * rackCell;
             drawCell(draw, x, y, rackCell, slot == hovered || slot == active || carrying && slot == keyboardSlot);
             ItemStack stack = ClientRack.stack(slot);
+            if (mode == Mode.HOTBAR && slot == hotbarMatchSlot && hotbarReference != null
+                    && stack.isOf(icon(hotbarReference).getItem())) {
+                draw.drawBorder(x + 1, y + 1, rackCell - 3, rackCell - 3, LithothecaTheme.BRONZE);
+            }
             if (stack.isEmpty()) continue;
             int offset = (rackCell - 16) / 2;
             draw.drawItem(stack, x + offset, y + offset);
@@ -1246,6 +1282,12 @@ public final class LithothecaScreen extends Screen {
         return slot < totalSlots() ? slot : -1;
     }
 
+    private boolean onSlotRim(int slot, double x, double y) {
+        int left = contentLeft + slot % rackColumns * rackCell;
+        int top = rackY + slot / rackColumns * rackCell;
+        return !inside(x, y, left + SLOT_RIM, top + SLOT_RIM, rackCell - 2 * SLOT_RIM, rackCell - 2 * SLOT_RIM);
+    }
+
     private int maxResultRow() {
         return Math.max(0, totalResultRows() - visibleRows());
     }
@@ -1280,6 +1322,10 @@ public final class LithothecaScreen extends Screen {
         if (slot >= 0) {
             setFocused(null);
             keyboardSlot = slot;
+            if (mode == Mode.HOTBAR && ClientRack.pickerCursor().isEmpty()) {
+                chooseHotbarReference(slot);
+                if (onSlotRim(slot, x, y)) return true;
+            }
             if (!ClientRack.pickerCursor().isEmpty() || !ClientRack.stack(slot).isEmpty()) {
                 ClientRack.exchangePickerSlot(slot);
                 beginCursorPress(x, y, slot);

@@ -3,7 +3,8 @@
 Lithotheca is a Creative block picker and extended hotbar for Minecraft 1.20.1 on Fabric. It works as a companion mod. ERYDON, Themelios, Daedalon, and other installed block mods appear in the catalogue.
 
 - Open Lithotheca using the plaque above the Creative inventory tabs or press the remappable **L** key. Press it again to close. Click Search or use **Ctrl+F** to type. The original default **B** moves to **L** once when upgrading.
-- Browse with **Match**, **Nearby**, **Browse**, or **Hotbar**. Results group related types together, with the closest matches and direct search words first. Hotbar shows the blocks in your current palette. **Shapes** is selected on opening, with **Textures** beside it on the right.
+- Browse with **Match**, **Nearby**, **Browse**, or **Hotbar**. Results group related types together, with the closest matches and direct search words first. **Shapes** is selected on opening, with **Textures** beside it on the right.
+- In **Hotbar**, choose a block from a normal or extra slot to find related blocks across the catalogue. With an empty cursor, click the slot edge to leave the stack in place, or click the centre to pick it up as well. Putting it back keeps its matches on screen. Switch between **Shapes** and **Textures** or search within those matches.
 - Click a filter and type to find one of its values. Use the small cross beside a filter to clear it. The main search keeps your words as you change filters or modes and shows matches in the new view. Reopening the picker restores its default filters.
 - In **Match → Textures**, a Hewn Glacium Block shows its Glacium finishes first, then weaves containing Glacium, then Hewn Blocks in other stones. Slopes and arches keep their geometry and style when changing stones. Choose a single material or clear the material filter to change this selection.
 - In **Match → Shapes**, aim at an ERYDON column to find Daedalon capitals in the same stone and finish immediately after it. Capitals lead back to their shafts, Georgian coping leads to finials, and fountain basins lead to the plinths they accept. Search **plinth** or **fountain** to find both parts of a tiered fountain. For designs that span different Conquest categories, a filter marked **+ matching parts** includes the pieces from that design. Picking the filter value yourself makes it exact.
@@ -43,7 +44,7 @@ If the working folder is synced by OneDrive, use `-PlithothecaBuildDir=<local ou
 - Try REI, JEI, and EMI separately. Check their search fields, recipe navigation, and wheel handling.
 - With Creative inventory open, type a word containing L in its search field and REI or EMI's search field. Check that the shortcut works again after leaving the field.
 - With Axiom, scroll across the join between the first and last hotbar slots in both directions and check that the builder slot is included. Try its editor, context menu, flight-speed control, saved hotbars, and pick block.
-- With an Axiom Builder Tool selected, open and close Lithotheca with L and check that the same tool stays selected. Typing in a focused search field or using an Axiom control bound to L should still work.
+- With an Axiom Builder Tool selected, open Lithotheca and click a hotbar slot edge. Closing the picker should return to the Builder Tool. Open it again and put a block in slot 10. Closing should now equip the block in slot 10. Typing in a focused search field or using an Axiom control bound to L should still work.
 
 ## Licence
 
