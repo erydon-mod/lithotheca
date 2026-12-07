@@ -18,6 +18,7 @@ public final class AxiomCompat {
     private static WheelHooks wheelHooks;
     private static boolean checkedWheel;
     private static PendingBuilderEntry pendingBuilderEntry;
+    private static boolean pickerHandoffUnavailable;
 
     private AxiomCompat() {
     }
@@ -68,6 +69,33 @@ public final class AxiomCompat {
             disable(failure);
             return false;
         }
+    }
+
+    static int activeBuilderTool() {
+        if (pickerHandoffUnavailable || !builderSlotActive()) return -1;
+        try {
+            Class<?> manager = hooks.toolActive().getDeclaringClass();
+            return (int) manager.getMethod("getToolSlotSelected").invoke(null);
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
+            disablePickerHandoff(failure);
+            return -1;
+        }
+    }
+
+    static void releaseBuilderTool(int expectedTool) {
+        // The server has equipped the block. Axiom owns a separate selection and tool cleanup.
+        if (expectedTool < 0 || expectedTool != activeBuilderTool()) return;
+        try {
+            Class<?> manager = hooks.toolActive().getDeclaringClass();
+            manager.getMethod("setToolSlotActive", boolean.class).invoke(null, false);
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
+            disablePickerHandoff(failure);
+        }
+    }
+
+    private static void disablePickerHandoff(Throwable failure) {
+        pickerHandoffUnavailable = true;
+        Lithotheca.LOGGER.info("Could not switch from the Axiom Builder Tool to the equipped picker block.", failure);
     }
 
     public static boolean scrollBuilderSlot(PlayerInventory inventory, double amount) {

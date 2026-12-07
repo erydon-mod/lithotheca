@@ -167,7 +167,8 @@ public final class ClientRack {
 
     public static void exchangePickerSlot(int index) {
         if (index < 0 || index >= NATIVE_SLOTS + capacity()) return;
-        enqueuePickerAction(new PickerCursorQueue.Action(RackProtocol.CURSOR_EXCHANGE, null, index));
+        int builderTool = pickerCursor().isEmpty() ? -1 : AxiomCompat.activeBuilderTool();
+        enqueuePickerAction(new PickerCursorQueue.Action(RackProtocol.CURSOR_EXCHANGE, null, index, builderTool));
     }
 
     public static void discardPickerCursor() {
@@ -543,7 +544,8 @@ public final class ClientRack {
         if (pickerReply) {
             pendingPickerAction = -1;
             pendingPickerSelectsSlot = false;
-            PICKER_ACTIONS.acknowledge(accepted);
+            PickerCursorQueue.Action completed = PICKER_ACTIONS.acknowledge(accepted);
+            if (pickerSelected && completed != null) AxiomCompat.releaseBuilderTool(completed.builderTool());
         }
         if (!incoming.enabled()) {
             if (pendingMutation == pendingPickerAction) pendingMutation = -1;

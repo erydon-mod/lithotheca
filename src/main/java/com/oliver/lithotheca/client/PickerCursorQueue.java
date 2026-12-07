@@ -42,9 +42,12 @@ final class PickerCursorQueue {
         return slots.get(index);
     }
 
-    void acknowledge(boolean accepted) {
-        if (accepted) actions.pollFirst();
-        else actions.clear();
+    Action acknowledge(boolean accepted) {
+        if (!accepted) {
+            actions.clear();
+            return null;
+        }
+        return actions.pollFirst();
     }
 
     void clear() {
@@ -74,6 +77,9 @@ final class PickerCursorQueue {
         }
     }
 
-    record Action(int type, Identifier item, int slot) {
+    record Action(int type, Identifier item, int slot, int builderTool) {
+        Action(int type, Identifier item, int slot) {
+            this(type, item, slot, -1);
+        }
     }
 }

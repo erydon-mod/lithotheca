@@ -55,6 +55,25 @@ class PickerCursorQueueTest {
     }
 
     @Test
+    void builderToolHandoffBelongsOnlyToTheAcknowledgedPlacement() {
+        var queue = new PickerCursorQueue();
+        var pickup = new PickerCursorQueue.Action(RackProtocol.CURSOR_EXCHANGE, null, 1);
+        var place = new PickerCursorQueue.Action(RackProtocol.CURSOR_EXCHANGE, null, 9, 3);
+        var discard = new PickerCursorQueue.Action(RackProtocol.CURSOR_DISCARD, null, -1);
+        queue.offer(pickup);
+        queue.offer(place);
+        queue.offer(discard);
+        assertEquals(-1, queue.acknowledge(true).builderTool());
+        assertEquals(3, queue.acknowledge(true).builderTool());
+        assertEquals(-1, queue.acknowledge(true).builderTool());
+
+        queue.offer(place);
+        queue.offer(discard);
+        assertNull(queue.acknowledge(false));
+        assertTrue(queue.isEmpty());
+    }
+
+    @Test
     void queueLimitIncludesTheInflightActionAndDiscardReplaysAfterAMove() {
         PickerCursorQueue queue = new PickerCursorQueue();
         for (int index = 0; index < PickerCursorQueue.MAX_ACTIONS - 1; index++) {
