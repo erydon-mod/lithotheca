@@ -18,6 +18,7 @@ public final class AxiomCompat {
     private static WheelHooks wheelHooks;
     private static boolean checkedWheel;
     private static PendingBuilderEntry pendingBuilderEntry;
+    private static PickerHooks pickerHooks;
     private static boolean pickerHandoffUnavailable;
 
     private AxiomCompat() {
@@ -74,8 +75,10 @@ public final class AxiomCompat {
     static int activeBuilderTool() {
         if (pickerHandoffUnavailable || !builderSlotActive()) return -1;
         try {
-            Class<?> manager = hooks.toolActive().getDeclaringClass();
-            return (int) manager.getMethod("getToolSlotSelected").invoke(null);
+            if (pickerHooks == null) {
+                pickerHooks = PickerHooks.resolve(hooks.toolActive().getDeclaringClass());
+            }
+            return (int) pickerHooks.selectedTool().invoke(null);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
             disablePickerHandoff(failure);
             return -1;
@@ -86,8 +89,7 @@ public final class AxiomCompat {
         // The server has equipped the block. Axiom owns a separate selection and tool cleanup.
         if (expectedTool < 0 || expectedTool != activeBuilderTool()) return;
         try {
-            Class<?> manager = hooks.toolActive().getDeclaringClass();
-            manager.getMethod("setToolSlotActive", boolean.class).invoke(null, false);
+            pickerHooks.release();
         } catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
             disablePickerHandoff(failure);
         }
@@ -245,6 +247,23 @@ public final class AxiomCompat {
     }
 
     private record PendingBuilderEntry(ClientPlayerEntity player, int direction) {
+    }
+
+    record PickerHooks(Method selectedTool, Method setActive) {
+        static PickerHooks resolve(Class<?> manager) throws NoSuchMethodException {
+            Method selected = manager.getMethod("getToolSlotSelected");
+            try {
+                return new PickerHooks(selected, manager.getMethod("setToolSlotActive", boolean.class, boolean.class));
+            } catch (NoSuchMethodException legacy) {
+                return new PickerHooks(selected, manager.getMethod("setToolSlotActive", boolean.class));
+            }
+        }
+
+        void release() throws ReflectiveOperationException {
+            // Axiom 6.2 adds canApply. Match its own hotbar selection and wheel behaviour.
+            if (setActive.getParameterCount() == 2) setActive.invoke(null, false, true);
+            else setActive.invoke(null, false);
+        }
     }
 
     private record WheelHooks(Method scrollMethod, Method canUse, Field config, Field builderTools, Field visible) {
