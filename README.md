@@ -8,6 +8,8 @@ Use Java 17 or newer, Fabric Loader 0.16.10 or newer and Fabric API 0.92.11+1.20
 
 Mod Menu is optional. It lets you choose between zero and eighteen extra slots. Axiom and the other ERYDON Collection mods are optional.
 
+[Release notes and support](CHANGELOG.md)
+
 ## Using the picker
 
 - Open Lithotheca using the plaque above the Creative inventory tabs or press the remappable **L** key. Press it again to close. Click Search or use **Ctrl+F** to type. The original default **B** moves to **L** once when upgrading.
