@@ -52,4 +52,32 @@ tasks.named('processResources') {
 
 test {
     useJUnitPlatform()
+    // These optional tests open external mod archives directly. An earlier
+    // run without the fixtures must not count as verification of a new set.
+    def fixtures = providers.environmentVariable('LITHOTHECA_TEST_MODS').orElse('')
+    inputs.property('fixtureDirectory', fixtures)
+    outputs.upToDateWhen { fixtures.get().isEmpty() }
+    outputs.doNotCacheIf('External catalogue fixtures') { !fixtures.get().isEmpty() }
+}
+
+// Axiom includes its own logging classes. Keep them out of the catalogue and
+// inventory test JVM and let Fabric discover the optional mods in a fresh one.
+def testAxiom = providers.environmentVariable('LITHOTHECA_TEST_AXIOM').orNull
+if (testAxiom) {
+    def axiomHooks = tasks.register('testAxiomHooks', Test) {
+        group = 'verification'
+        description = 'Check hotbar mixins with local Yarn-mapped Axiom dependencies.'
+        useJUnitPlatform()
+        testClassesDirs = sourceSets.test.output.classesDirs
+        classpath = sourceSets.test.runtimeClasspath
+        filter { includeTestsMatching 'com.oliver.lithotheca.MixinBindingsTest' }
+        def axiomClasspath = files(testAxiom.split(File.pathSeparator))
+        axiomClasspath.each { entry ->
+            if (!entry.isFile()) throw new GradleException("Missing Axiom test dependency: $entry")
+        }
+        inputs.files(axiomClasspath)
+        systemProperty 'fabric.addMods', axiomClasspath.asPath
+        systemProperty 'lithotheca.requireAxiom', 'true'
+    }
+    tasks.named('test') { dependsOn axiomHooks }
 }

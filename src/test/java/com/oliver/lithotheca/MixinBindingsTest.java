@@ -41,7 +41,11 @@ class MixinBindingsTest {
 
     @Test
     void optionalAxiomHookAppliesWhenAxiomIsLoaded() throws ClassNotFoundException {
-        org.junit.jupiter.api.Assumptions.assumeTrue(FabricLoader.getInstance().isModLoaded("axiom"));
+        boolean loaded = FabricLoader.getInstance().isModLoaded("axiom");
+        if (Boolean.getBoolean("lithotheca.requireAxiom")) {
+            assertTrue(loaded, "The selected Axiom test fixture was not loaded");
+        }
+        org.junit.jupiter.api.Assumptions.assumeTrue(loaded);
         Class<?> hook = Class.forName("com.moulberry.axiom.hooks.ScreenRenderHook", false, getClass().getClassLoader());
         assertHook(hook, "lithotheca$moveBuilderSlot");
         assertHook(hook, "lithotheca$raiseBuilderSlotForChat");

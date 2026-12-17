@@ -1,5 +1,6 @@
 package com.oliver.lithotheca.catalogue;
 
+import com.google.gson.JsonParser;
 import net.minecraft.client.texture.NativeImage;
 import net.minecraft.util.Identifier;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -19,9 +21,18 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class InstalledBotanikosColourTest {
     @Test
     void authoredHedgeAndTopiaryLeavesUseSpeciesColoursAndLawnGrassTakesATint() throws IOException {
-        var jar = Path.of(System.getenv("LITHOTHECA_TEST_MODS"), "botanikos-fabric-mc1.20.1-0.1.11.jar");
-        assumeTrue(Files.isRegularFile(jar), "Requires the reviewed Botanikos 0.1.11 fixture");
-        try (FileSystem assets = FileSystems.newFileSystem(jar)) {
+        Path mods = Path.of(System.getenv("LITHOTHECA_TEST_MODS"));
+        List<Path> jars;
+        try (var files = Files.list(mods)) {
+            jars = files.filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().matches("botanikos-fabric-mc1\\.20\\.1-.+\\.jar"))
+                    .toList();
+        }
+        assumeTrue(!jars.isEmpty(), "Requires a Botanikos Fabric 1.20.1 fixture");
+        assertEquals(1, jars.size(), () -> "Expected one Botanikos fixture, found " + jars);
+        try (FileSystem assets = FileSystems.newFileSystem(jars.get(0))) {
+            var metadata = JsonParser.parseString(Files.readString(assets.getPath("/fabric.mod.json"))).getAsJsonObject();
+            assertEquals("botanikos", metadata.get("id").getAsString());
             for (String species : List.of("buxus", "yew")) {
                 String topiary = "topiary_ball_" + species;
                 contains(assets, topiary, "topiary_" + species, 0xffffff, BlockColour.GREEN);
