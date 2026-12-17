@@ -1,3 +1,8 @@
+# Lithotheca 1.0.1
+
+- Mod Menu now shows the full Lithotheca name on the plaque.
+- The animated plaque stays larger on narrow picker screens. If the animation cannot load, the picker and Creative toolbar show the full name in text.
+
 # Lithotheca 1.0.0
 
 ## Find blocks in Creative

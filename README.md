@@ -34,7 +34,7 @@ The local catalogue caches stable block information for each source. An absent m
 
 Use **Profiles** in the picker to check for a shared profile for an installed mod. Apply a matching profile, paste an install code from the website, or import a `.lithotheca.json` file. Remove a profile from the same panel to restore the usual grouping. **Export block list** saves the actual block items in your instance for the website's profile editor.
 
-Lithotheca uses the approved animated plaque and ERYDON's installed marble and font assets when available.
+Mod Menu shows the full Lithotheca name on a static plaque. The picker and Creative toolbar animate the plaque and show the name in text if the animation is unavailable. Lithotheca uses ERYDON's installed marble and font assets when available.
 
 ## Development
 

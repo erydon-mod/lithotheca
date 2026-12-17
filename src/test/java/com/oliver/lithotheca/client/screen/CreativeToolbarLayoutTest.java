@@ -8,6 +8,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CreativeToolbarLayoutTest {
     @Test
+    void pickerHeaderKeepsThePlaqueAndAllThreeControlsInsideThePanel() {
+        for (int guiWidth = 320; guiWidth <= 544; guiWidth++) {
+            int contentWidth = guiWidth - 50;
+            var header = LithothecaScreen.Header.layout(25, contentWidth);
+            assertTrue(header.logoLeft() >= 12 + 5);
+            assertTrue(header.logoWidth() >= 55);
+            assertTrue(header.logoLeft() + header.logoWidth() + 2 <= header.profilesLeft());
+            assertTrue(header.profilesLeft() + 65 + 2 <= header.duplicatesLeft());
+            assertEquals(112, header.duplicatesWidth());
+            assertTrue(header.duplicatesLeft() + header.duplicatesWidth() + 2 <= header.doneLeft());
+            assertTrue(header.doneLeft() + 48 <= guiWidth - 12 - 5);
+            if (guiWidth >= 363) {
+                assertEquals(25, header.logoLeft());
+                assertEquals(contentWidth - 237, header.logoWidth());
+                assertEquals(guiWidth - 25 - 48, header.doneLeft());
+            }
+        }
+    }
+
+    @Test
     void fullRackFitsAboveTheCreativeTabsAtMinimumGuiSize() {
         var layout = LithothecaCreativeToolbar.layout(62, 18, 136, 18);
         assertEquals(1, layout.rows());

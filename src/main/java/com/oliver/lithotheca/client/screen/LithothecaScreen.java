@@ -146,6 +146,7 @@ public final class LithothecaScreen extends Screen {
     private int resultRow;
     private int keyboardResult;
     private int keyboardSlot;
+    private Header header;
     private int panelLeft, panelTop, panelWidth, panelHeight, contentLeft, contentWidth;
     private int navY, searchY, searchWidth, filterY, gridTop, rackY, previewX;
     private int resultCell, rackCell;
@@ -177,12 +178,12 @@ public final class LithothecaScreen extends Screen {
         cursorPress = false;
         pressedSlot = -1;
         dragging = false;
-        int doneLeft = contentLeft + contentWidth - DONE_WIDTH;
-        addDrawableChild(theme.new Button(textRenderer, doneLeft, panelTop + 11,
+        header = Header.layout(contentLeft, contentWidth);
+        addDrawableChild(theme.new Button(textRenderer, header.doneLeft(), panelTop + 11,
                 DONE_WIDTH, BUTTON_HEIGHT, Text.translatable("gui.done"), button -> close())).setHelp(tr("hint.done"));
         Text profiles = tr("profiles.title");
         var profilesButton = addDrawableChild(theme.new Button(textRenderer,
-                doneLeft - duplicateWidth() - PROFILES_WIDTH - 8, panelTop + 11,
+                header.profilesLeft(), panelTop + 11,
                 PROFILES_WIDTH, BUTTON_HEIGHT, profiles, button -> {
                     if (client != null) client.setScreen(new LithothecaProfilesScreen(this, filters.get(Facet.SOURCE)));
                 }));
@@ -226,9 +227,8 @@ public final class LithothecaScreen extends Screen {
         facetSearch.setVisible(false);
         facetSearch.setChangedListener(this::filterMenuValues);
         addSelectableChild(facetSearch);
-        int duplicateWidth = duplicateWidth();
-        duplicatesButton = addDrawableChild(theme.new Button(textRenderer, doneLeft - duplicateWidth - 4, panelTop + 11,
-                duplicateWidth, BUTTON_HEIGHT, Text.empty(), button -> {
+        duplicatesButton = addDrawableChild(theme.new Button(textRenderer, header.duplicatesLeft(), panelTop + 11,
+                header.duplicatesWidth(), BUTTON_HEIGHT, Text.empty(), button -> {
                     hideDuplicates = !hideDuplicates;
                     updateControls();
                     rebuildResults();
@@ -282,8 +282,22 @@ public final class LithothecaScreen extends Screen {
         rebuildResults();
     }
 
-    private int duplicateWidth() {
-        return Math.min(112, Math.max(70, contentWidth - 142));
+    record Header(int logoLeft, int logoWidth, int profilesLeft, int duplicatesLeft, int duplicatesWidth, int doneLeft) {
+        static Header layout(int contentLeft, int contentWidth) {
+            int duplicates = Math.min(112, Math.max(70, contentWidth - 142));
+            int free = contentWidth - DONE_WIDTH - PROFILES_WIDTH - duplicates;
+            // Keep all control widths. Borrow up to eight pixels from each 13px panel inset
+            // when the 256 x 80 plaque cannot reach its full height in the 24px header.
+            int plaque = 24 * 256 / 80;
+            int extra = MathHelper.clamp((plaque + 3 * 4 - free + 1) / 2, 0, 8);
+            int gap = MathHelper.clamp((free + extra * 2 - plaque) / 3, 2, 4);
+            int doneLeft = contentLeft + contentWidth + extra - DONE_WIDTH;
+            int duplicatesLeft = doneLeft - gap - duplicates;
+            int profilesLeft = duplicatesLeft - gap - PROFILES_WIDTH;
+            int logoLeft = contentLeft - extra;
+            return new Header(logoLeft, profilesLeft - gap - logoLeft, profilesLeft,
+                    duplicatesLeft, duplicates, doneLeft);
+        }
     }
 
     private static Text modeLabel(Mode value) {
@@ -1013,8 +1027,7 @@ public final class LithothecaScreen extends Screen {
     public void render(DrawContext draw, int mouseX, int mouseY, float delta) {
         theme.backdrop(draw, width, height);
         theme.panel(draw, panelLeft, panelTop, panelWidth, panelHeight);
-        theme.heading(draw, textRenderer, title, contentLeft, panelTop + 6,
-                contentWidth - DONE_WIDTH - duplicateWidth() - PROFILES_WIDTH - 12, 24);
+        theme.heading(draw, textRenderer, title, header.logoLeft(), panelTop + 6, header.logoWidth(), 24);
         int divider = contentLeft + searchWidth + NAV_GAP / 2;
         draw.fill(divider, searchY + 1, divider + 1, searchY + BUTTON_HEIGHT - 1, LithothecaTheme.BRONZE);
         theme.control(draw, contentLeft, searchY, searchWidth, BUTTON_HEIGHT,

@@ -22,7 +22,6 @@ final class LithothecaTheme {
 
     private static final Identifier CINZEL = new Identifier("erydon", "cinzel");
     private static final Identifier CINZEL_RESOURCE = new Identifier("erydon", "font/cinzel.json");
-    private static final Identifier ICON = new Identifier("lithotheca", "icon.png");
     private static final Identifier MARBLE = new Identifier("erydon", "textures/gui/glacium_config_background.png");
     private static final Identifier NERIUM = new Identifier("erydon", "textures/gui/nerium_control_background.png");
     private static final Identifier PORTORIUM = new Identifier("erydon", "textures/gui/portorium_control_background.png");
@@ -61,17 +60,35 @@ final class LithothecaTheme {
         if (drawPlaque(draw, left + width / 2, top, Math.min(144, width), height)) {
             return;
         }
-        int iconSize = Math.min(18, height);
-        Text label = fit(renderer, branded(title), width - iconSize - 5);
+        drawName(draw, renderer, title, left, top, width, height, INK, false);
+    }
+
+    void drawName(DrawContext draw, TextRenderer renderer, Text name, int left, int top, int width, int height,
+                  int color, boolean shadow) {
+        Text label = branded(name);
         int labelWidth = renderer.getWidth(label);
-        int start = left + (width - iconSize - 5 - labelWidth) / 2;
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
-        draw.drawTexture(ICON, start, top + (height - iconSize) / 2, iconSize, iconSize,
-                0f, 0f, 256, 256, 256, 256);
-        RenderSystem.disableBlend();
-        draw.drawText(renderer, label, start + iconSize + 5, textY(top, height), INK, false);
+        if (labelWidth <= width) {
+            draw.drawText(renderer, label, left + (width - labelWidth) / 2, textY(top, height), color, shadow);
+            return;
+        }
+        // Keep the full name when the plaque is unavailable. The picker has room for two
+        // lines in the standard font. A toolbar button needs the name on one line.
+        var lines = renderer.wrapLines(name, Math.max(1, width));
+        if (lines.size() * renderer.fontHeight <= height) {
+            int y = top + (height - lines.size() * renderer.fontHeight) / 2;
+            for (var line : lines) {
+                draw.drawText(renderer, line, left + (width - renderer.getWidth(line)) / 2, y, color, shadow);
+                y += renderer.fontHeight;
+            }
+            return;
+        }
+        // An unusually wide replacement font can still exceed the available height.
+        float scale = Math.min(1f, (float) width / Math.max(1, renderer.getWidth(name)));
+        draw.getMatrices().push();
+        draw.getMatrices().translate(left, top + (height - renderer.fontHeight * scale) / 2f, 0);
+        draw.getMatrices().scale(scale, scale, 1);
+        draw.drawText(renderer, name, 0, 0, color, shadow);
+        draw.getMatrices().pop();
     }
 
     boolean drawPlaque(DrawContext draw, int center, int top, int width, int height) {

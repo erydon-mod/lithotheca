@@ -83,9 +83,8 @@ public final class LithothecaCreativeToolbar {
                     return;
                 }
                 theme.control(draw, getX(), getY(), width, height, hovered || isFocused(), false, true);
-                Text label = LithothecaTheme.fit(client.textRenderer, theme.branded(getMessage()), width - 6);
-                draw.drawCenteredTextWithShadow(client.textRenderer, label, center, getY() + 5,
-                    LithothecaTheme.CONTROL_TEXT);
+                theme.drawName(draw, client.textRenderer, getMessage(), getX() + 1, getY(), width - 2, height,
+                    LithothecaTheme.CONTROL_TEXT, true);
             }
         };
         logo.setTooltip(Tooltip.of(Text.translatable("key.lithotheca.open")
