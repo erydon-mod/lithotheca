@@ -88,7 +88,8 @@ public final class LithothecaCreativeToolbar {
                     LithothecaTheme.CONTROL_TEXT);
             }
         };
-        logo.setTooltip(Tooltip.of(message));
+        logo.setTooltip(Tooltip.of(Text.translatable("key.lithotheca.open")
+                .append(" (").append(Text.keybind("key.lithotheca.open")).append(")")));
         return logo;
     }
 

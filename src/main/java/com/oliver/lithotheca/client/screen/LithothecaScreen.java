@@ -25,6 +25,7 @@ import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
@@ -178,14 +179,14 @@ public final class LithothecaScreen extends Screen {
         dragging = false;
         int doneLeft = contentLeft + contentWidth - DONE_WIDTH;
         addDrawableChild(theme.new Button(textRenderer, doneLeft, panelTop + 11,
-                DONE_WIDTH, BUTTON_HEIGHT, Text.translatable("gui.done"), button -> close()));
+                DONE_WIDTH, BUTTON_HEIGHT, Text.translatable("gui.done"), button -> close())).setHelp(tr("hint.done"));
         Text profiles = tr("profiles.title");
         var profilesButton = addDrawableChild(theme.new Button(textRenderer,
                 doneLeft - duplicateWidth() - PROFILES_WIDTH - 8, panelTop + 11,
                 PROFILES_WIDTH, BUTTON_HEIGHT, profiles, button -> {
                     if (client != null) client.setScreen(new LithothecaProfilesScreen(this, filters.get(Facet.SOURCE)));
                 }));
-        profilesButton.setTooltip(Tooltip.of(profiles));
+        profilesButton.setHelp(tr("hint.profiles"));
 
         int pivotLeft = contentLeft + searchWidth + NAV_GAP;
         int pivotWidth = contentWidth - searchWidth - NAV_GAP;
@@ -205,6 +206,8 @@ public final class LithothecaScreen extends Screen {
         search.setDrawsBackground(false);
         search.setEditableColor(LithothecaTheme.CONTROL_TEXT);
         search.setPlaceholder(tr("search"));
+        search.setTooltip(Tooltip.of(tr("hint.search")));
+        search.setTooltipDelay(500);
         search.setMaxLength(120);
         search.setText(query);
         search.setChangedListener(value -> {
@@ -217,6 +220,8 @@ public final class LithothecaScreen extends Screen {
         facetSearch.setDrawsBackground(false);
         facetSearch.setEditableColor(LithothecaTheme.CONTROL_TEXT);
         facetSearch.setPlaceholder(tr("find_filter"));
+        facetSearch.setTooltip(Tooltip.of(tr("hint.find_filter")));
+        facetSearch.setTooltipDelay(500);
         facetSearch.setMaxLength(80);
         facetSearch.setVisible(false);
         facetSearch.setChangedListener(this::filterMenuValues);
@@ -514,28 +519,40 @@ public final class LithothecaScreen extends Screen {
     private void updateControls() {
         for (var entry : modeButtons.entrySet()) {
             LithothecaTheme.Button button = entry.getValue();
-            Text label = modeLabel(entry.getKey());
             button.active = entry.getKey() != Mode.MATCH || target != null;
             button.selected = entry.getKey() == mode;
-            button.setTooltip(Tooltip.of(entry.getKey() == Mode.MATCH && target == null ? tr("no_target") : label));
+            button.setHelp(switch (entry.getKey()) {
+                case MATCH -> target == null ? tr("no_target") : tr("hint.match", icon(target).getName());
+                case NEARBY -> tr("hint.nearby");
+                case BROWSE -> tr("hint.browse");
+                case HOTBAR -> tr("hotbar_match_hint");
+            });
         }
         for (var entry : pivotButtons.entrySet()) {
             entry.getValue().selected = entry.getKey() == pivot;
             Text label = pivotLabel(entry.getKey());
-            Text tooltip = label;
             if (profileFilters() && !botanikosFilters() && entry.getKey() == Pivot.TEXTURES && pivot == Pivot.TEXTURES
                     && filters.containsKey(Facet.SHAPE)) {
                 label = tr("facet_value", label, displayFacetValue(Facet.SHAPE, filters.get(Facet.SHAPE)));
-                tooltip = tr("release_form", label);
+                entry.getValue().setMessage(label);
+                entry.getValue().setTooltip(Tooltip.of(tr("release_form", label)));
+            } else {
+                entry.getValue().setMessage(label);
+                entry.getValue().setHelp(pivotHelp(entry.getKey()));
             }
-            entry.getValue().setMessage(label);
-            entry.getValue().setTooltip(Tooltip.of(tooltip));
         }
         updateFilterControls();
         Text duplicateLabel = tr(hideDuplicates ? "hide_duplicates_on" : "hide_duplicates_off");
         duplicatesButton.setMessage(duplicateLabel);
         duplicatesButton.selected = hideDuplicates;
-        duplicatesButton.setTooltip(Tooltip.of(duplicateLabel));
+        duplicatesButton.setHelp(tr(hideDuplicates ? "hint.show_duplicates" : "hint.hide_duplicates"));
+    }
+
+    private Text pivotHelp(Pivot value) {
+        if (botanikosFilters()) return tr(value == Pivot.SHAPES ? "hint.forms" : "hint.species");
+        if (value == Pivot.SHAPES) return tr("hint.shapes");
+        if (conquestPlantFilters()) return tr("hint.conditions");
+        return tr(profileFilters() ? "hint.finishes" : "hint.textures");
     }
 
     private Text pivotLabel(Pivot value) {
@@ -569,9 +586,13 @@ public final class LithothecaScreen extends Screen {
                     : name;
             if (matchingParts.containsKey(facet)) label = tr("with_parts", label);
             button.setMessage(label);
-            button.setTooltip(Tooltip.of(facet == Facet.MATERIAL && textureMatch != null
-                    && MATCHING_MATERIALS.equals(filters.get(facet))
-                    ? tr("matching_materials_hint", textureMatch.reference().material()) : label));
+            if (facet == Facet.MATERIAL && textureMatch != null && MATCHING_MATERIALS.equals(filters.get(facet))) {
+                button.setHelp(tr("matching_materials_hint", textureMatch.reference().material()));
+            } else if (matchingParts.containsKey(facet)) {
+                button.setHelp(tr("hint.parts"));
+            } else {
+                button.setHelp(facet == Facet.COLOUR ? tr("hint.colour") : tr("hint.filter", tr("all")));
+            }
             Text clearLabel = tr("clear_filter", name);
             clear.setMessage(clearLabel);
             clear.setTooltip(Tooltip.of(clearLabel));
@@ -1016,18 +1037,15 @@ public final class LithothecaScreen extends Screen {
             renderFacet(draw, mouseX, mouseY);
         } else if (ClientRack.pickerCursor().isEmpty()) {
             CatalogueEntry hovered = resultAt(mouseX, mouseY);
-            if (hovered != null) {
-                draw.drawTooltip(textRenderer, List.of(icon(hovered).getName(), sourceLabel(hovered), facetSummary(hovered)), mouseX, mouseY);
+            if (hovered == null && visibleRows() > 0 && inside(mouseX, mouseY, previewX, gridTop,
+                    contentLeft + contentWidth - previewX, trackHeight())) {
+                hovered = preview;
             }
-            int slot = slotAt(mouseX, mouseY);
-            ItemStack stack = slot >= 0 ? ClientRack.stack(slot) : ItemStack.EMPTY;
-            if (!stack.isEmpty()) {
-                if (mode == Mode.HOTBAR && onSlotRim(slot, mouseX, mouseY)) {
-                    boolean canMatch = CatalogueItems.includes(stack.getItem(), Registries.ITEM.getId(stack.getItem()));
-                    draw.drawTooltip(textRenderer, List.of(stack.getName(), tr(canMatch ? "match_slot" : "no_slot_matches")), mouseX, mouseY);
-                } else {
-                    draw.drawItemTooltip(textRenderer, stack, mouseX, mouseY);
-                }
+            if (hovered != null) {
+                drawItemHelp(draw, icon(hovered), mouseX, mouseY, sourceLabel(hovered), facetSummary(hovered));
+            } else {
+                int slot = slotAt(mouseX, mouseY);
+                if (slot >= 0) renderSlotHelp(draw, slot, mouseX, mouseY);
             }
         }
         ItemStack held = ClientRack.pickerCursor();
@@ -1038,6 +1056,28 @@ public final class LithothecaScreen extends Screen {
             draw.drawItemInSlot(textRenderer, held, mouseX - 8, mouseY - 8);
             draw.getMatrices().pop();
         }
+    }
+
+    private void renderSlotHelp(DrawContext draw, int slot, int mouseX, int mouseY) {
+        ItemStack stack = ClientRack.stack(slot);
+        if (stack.isEmpty()) {
+            draw.drawTooltip(textRenderer, tr(slot < NORMAL_SLOTS ? "hint.empty_slot" : "creative_slot", slot + 1), mouseX, mouseY);
+            return;
+        }
+        String action = "hint.pick_up";
+        if (mode == Mode.HOTBAR) {
+            boolean canMatch = CatalogueItems.includes(stack.getItem(), Registries.ITEM.getId(stack.getItem()));
+            if (onSlotRim(slot, mouseX, mouseY)) action = canMatch ? "match_slot" : "no_slot_matches";
+            else if (canMatch) action = "hint.pick_up_match";
+        }
+        drawItemHelp(draw, stack, mouseX, mouseY, tr(action));
+    }
+
+    private void drawItemHelp(DrawContext draw, ItemStack stack, int mouseX, int mouseY, Text... details) {
+        // Preserve the item's own placement tips, advanced details and custom tooltip data.
+        List<Text> lines = new ArrayList<>(getTooltipFromItem(client, stack));
+        for (Text detail : details) lines.add(detail.copy().formatted(Formatting.AQUA));
+        draw.drawTooltip(textRenderer, lines, stack.getTooltipData(), mouseX, mouseY);
     }
 
     private void renderFooter(DrawContext draw) {
@@ -1224,7 +1264,7 @@ public final class LithothecaScreen extends Screen {
         } else if (menuValues.isEmpty()) {
             drawText(draw, tr("no_filter_values"), x + 6, valuesTop + textOffset, w - 12, LithothecaTheme.INK);
         }
-        Text hoveredFinish = null;
+        Text hoveredLabel = null;
         for (int row = 0; row < rows && menuFirst + row < menuValues.size(); row++) {
             int y = valuesTop + row * rowHeight;
             String value = menuValues.get(menuFirst + row);
@@ -1244,12 +1284,14 @@ public final class LithothecaScreen extends Screen {
                 draw.fill(labelX + 1, swatchY + 1, labelX + 8, swatchY + 8, colour.swatch());
                 labelX += 13;
             }
-            drawText(draw, family ? theme.branded(label) : label, labelX, y + textOffset,
-                    x + valuesWidth - 6 - labelX, LithothecaTheme.INK);
-            if (openFacet == Facet.TEXTURE && value.equals("Standard") && hovered) hoveredFinish = label;
+            Text displayed = family ? theme.branded(label) : label;
+            int room = x + valuesWidth - 6 - labelX;
+            drawText(draw, displayed, labelX, y + textOffset, room, LithothecaTheme.INK);
+            if (hovered && (textRenderer.getWidth(displayed) > room
+                    || openFacet == Facet.TEXTURE && value.equals("Standard"))) hoveredLabel = label;
         }
         theme.dropdownScrollbar(draw, x + w, valuesTop, rows * rowHeight, menuFirst, rows, menuValues.size());
-        if (hoveredFinish != null) draw.drawTooltip(textRenderer, hoveredFinish, mouseX, mouseY);
+        if (hoveredLabel != null) draw.drawTooltip(textRenderer, hoveredLabel, mouseX, mouseY);
         draw.getMatrices().pop();
     }
 
@@ -1568,7 +1610,7 @@ public final class LithothecaScreen extends Screen {
         if (button != null && "Standard".equals(filters.get(Facet.TEXTURE))) {
             Text text = tr("facet_value", tr(Facet.TEXTURE), baseTextureLabel);
             button.setMessage(text);
-            button.setTooltip(Tooltip.of(text));
+            button.setHelp(tr("hint.filter", tr("all")));
         }
     }
 

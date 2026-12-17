@@ -78,7 +78,7 @@ final class LithothecaProfilesScreen extends Screen {
             sourceSelect = addDrawableChild(theme.new Button(textRenderer, left, panelTop + 39, innerWidth, 18,
                     sourceLabel(), button -> toggleSources()));
             sourceSelect.dropdown = true;
-            sourceSelect.setTooltip(Tooltip.of(sourceLabel()));
+            sourceSelect.setHelp(tr("hint.source"));
         }
         apply = action(left, 62, half, "apply", this::applyAvailable);
         remove = action(right, 62, innerWidth - half - 6, "remove", this::removeProfile);
@@ -89,12 +89,14 @@ final class LithothecaProfilesScreen extends Screen {
         code = addDrawableChild(new TextFieldWidget(textRenderer, left, panelTop + 109, half, 18, tr("code")));
         code.setMaxLength(48);
         code.setPlaceholder(tr("code"));
+        code.setTooltip(Tooltip.of(tr("hint.code")));
+        code.setTooltipDelay(500);
         code.setText(previousCode);
         useCode = action(right, 109, innerWidth - half - 6, "use_code", this::applyCode);
         code.setChangedListener(value -> updateControls());
         importFile = action(left, 133, half, "import_file", this::chooseProfile);
         addDrawableChild(theme.new Button(textRenderer, right, panelTop + 133, innerWidth - half - 6,
-                18, Text.translatable("gui.done"), button -> close()));
+                18, Text.translatable("gui.done"), button -> close())).setHelp(tr("hint.done"));
         if (!started) {
             started = true;
             lookUp();
@@ -104,9 +106,9 @@ final class LithothecaProfilesScreen extends Screen {
 
     private ButtonWidget action(int x, int y, int width, String label, Runnable action) {
         Text translated = tr(label);
-        ButtonWidget button = addDrawableChild(theme.new Button(textRenderer, x, panelTop + y,
+        LithothecaTheme.Button button = addDrawableChild(theme.new Button(textRenderer, x, panelTop + y,
                 width, 18, translated, ignored -> action.run()));
-        button.setTooltip(Tooltip.of(translated));
+        button.setHelp(tr("hint." + label));
         return button;
     }
 
@@ -164,7 +166,7 @@ final class LithothecaProfilesScreen extends Screen {
         requestedSource = choice.modId();
         Text label = sourceLabel();
         sourceSelect.setMessage(label);
-        sourceSelect.setTooltip(Tooltip.of(label));
+        sourceSelect.setHelp(tr("hint.source"));
         lookUp();
     }
 
@@ -407,10 +409,12 @@ final class LithothecaProfilesScreen extends Screen {
         draw.getMatrices().push();
         draw.getMatrices().translate(0, 0, 400);
         theme.dropdownPanel(draw, x, top, width, height);
+        Source hoveredSource = null;
         for (int row = 0; row < rows; row++) {
             int index = sourceFirst + row;
             int y = top + row * SOURCE_ROW_HEIGHT;
             boolean hovered = mouseX >= x && mouseX < x + contentWidth && mouseY >= y && mouseY < y + SOURCE_ROW_HEIGHT;
+            if (hovered) hoveredSource = sources.get(index);
             if (hovered || index == sourceHighlight) {
                 draw.fill(x + 1, y + 1, x + contentWidth - 1, y + SOURCE_ROW_HEIGHT - 1, LithothecaTheme.SELECTED);
             }
@@ -418,6 +422,10 @@ final class LithothecaProfilesScreen extends Screen {
             draw.drawText(textRenderer, label, x + 6, y + 4, LithothecaTheme.INK, false);
         }
         theme.dropdownScrollbar(draw, x + width, top + 1, height - 2, sourceFirst, rows, sources.size());
+        if (hoveredSource != null) {
+            draw.drawTooltip(textRenderer, List.of(Text.literal(hoveredSource.displayName()),
+                    Text.literal(hoveredSource.modId() + " · " + hoveredSource.modVersion())), mouseX, mouseY);
+        }
         draw.getMatrices().pop();
     }
 

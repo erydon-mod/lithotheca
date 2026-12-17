@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
@@ -228,6 +229,11 @@ final class LithothecaTheme {
         Button(TextRenderer renderer, int x, int y, int width, int height, Text message, PressAction action) {
             super(x, y, width, height, message, action, DEFAULT_NARRATION_SUPPLIER);
             this.renderer = renderer;
+        }
+
+        // Keep the full label visible even when the button is too narrow to draw it.
+        void setHelp(Text help) {
+            setTooltip(Tooltip.of(getMessage().copy().append("\n").append(help)));
         }
 
         @Override

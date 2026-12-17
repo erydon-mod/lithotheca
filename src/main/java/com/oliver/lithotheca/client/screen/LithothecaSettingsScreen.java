@@ -3,6 +3,7 @@ package com.oliver.lithotheca.client.screen;
 import com.oliver.lithotheca.client.ClientRack;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.text.Text;
 
@@ -49,15 +50,16 @@ final class LithothecaSettingsScreen extends Screen {
                 theme.slider(draw, textRenderer, getMessage(), getX(), getY(), width, height, value,
                         isMouseOver(mouseX, mouseY) || isFocused());
             }
-        });
+        }).setTooltip(Tooltip.of(Text.translatable("screen.lithotheca.hint.extra_slots")));
         int buttonWidth = Math.min(92, panelWidth / 2 - 14);
         addDrawableChild(theme.new Button(textRenderer, width / 2 - buttonWidth - 3, panelTop + 111,
                 buttonWidth, 18, Text.translatable("gui.done"), button -> {
                     ClientRack.setPreferredCapacity(pending);
                     close();
-                }));
+                })).setHelp(Text.translatable("screen.lithotheca.hint.save_slots"));
         addDrawableChild(theme.new Button(textRenderer, width / 2 + 3, panelTop + 111,
-                buttonWidth, 18, Text.translatable("gui.cancel"), button -> close()));
+                buttonWidth, 18, Text.translatable("gui.cancel"), button -> close()))
+                .setHelp(Text.translatable("screen.lithotheca.hint.cancel_slots"));
     }
 
     private Text slotsText() {
